@@ -27,6 +27,11 @@
     .reveal li { margin-bottom: 0.4em; }
     .checklist li { list-style: none; padding-left: 0; }
     .checklist li::before { content: "✓ "; color: #58c4dc; font-weight: bold; }
+    .reveal table.breakdown { width: 100%; font-size: 0.55em; border-collapse: collapse; margin-top: 16px; }
+    .reveal table.breakdown th { text-align: left; color: #58c4dc; border-bottom: 1px solid rgba(88,196,220,0.3); padding: 6px 12px; }
+    .reveal table.breakdown td { padding: 6px 12px; }
+    .reveal table.breakdown td:last-child { text-align: right; font-weight: bold; color: #58c4dc; }
+    .reveal table.breakdown tr:nth-child(even) { background: rgba(255,255,255,0.03); }
   </style>
 </head>
 <body>
@@ -37,7 +42,7 @@
       <section>
         <h1>🚀 Apollo Client<br/>v3 → v4</h1>
         <p style="opacity:0.7;">GLAM-1017 &middot; Bombas Frontend</p>
-        <p class="small" style="opacity:0.5;">242 files changed across apps/shop, src/, packages/hive, packages/shopify</p>
+        <p class="small" style="opacity:0.5;">240 files changed across apps/shop, src/, packages/hive, packages/shopify</p>
       </section>
 
       <!-- Slide 2: Why Upgrade? -->
@@ -62,7 +67,32 @@
           <li>Better interop &mdash; if you already use RxJS elsewhere, Apollo now speaks the same language</li>
           <li>Actively maintained with a large community (zen-observable was effectively abandoned)</li>
         </ul>
-        <p class="small" style="opacity:0.6;margin-top:16px;">In practice: our link chain code changed from <code>.map()</code> to <code>.pipe(map())</code></p>
+        <div class="vs" style="margin-top:16px;">
+          <div>
+            <div class="col-label">v3 — zen-observable</div>
+            <pre><code class="language-js">new ApolloLink((operation, forward) => {
+  return forward(operation).map(response => {
+    // transform response inline
+    console.log(response.data)
+    return response
+  })
+})</code></pre>
+          </div>
+          <div>
+            <div class="col-label">v4 — RxJS</div>
+            <pre><code class="language-js">import { map } from 'rxjs'
+
+new ApolloLink((operation, forward) => {
+  return forward(operation).pipe(
+    map(response => {
+      // same transform, RxJS operator
+      console.log(response.data)
+      return response
+    })
+  )
+})</code></pre>
+          </div>
+        </div>
       </section>
 
       <!-- Slide 3: Import Path Changes -->
@@ -285,21 +315,27 @@ useEffect(() => {
       <section>
         <h2>🏠 What Are @client Directives?</h2>
         <p class="small" style="text-align:left;"><code>@client</code> tells Apollo to resolve a field locally (from the cache) instead of sending it to the server.</p>
-        <pre><code class="language-graphql">query GetSettings {
-  settings @client {        # ← resolved locally, never hits the server
-    country
-    currency
-  }
-  product(id: $id) {        # ← this part goes to the server
+        <div class="vs">
+          <div>
+            <div class="col-label">Client-only query</div>
+            <pre><code class="language-graphql">query getCurrentUser {
+  user @client
+  customerAccessToken @client
+  cartId @client
+}</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Mixed server + client</div>
+            <pre><code class="language-graphql">query getSettings($key: String) {
+  settings(key: $key) {
     name
-    price
+    resources { key, value }
+    values @client
   }
 }</code></pre>
-        <ul>
-          <li>Reading cookies (country, currency) via cache type policies</li>
-          <li>UI state shared across components</li>
-          <li>Computed fields combining server + local data</li>
-        </ul>
+          </div>
+        </div>
+        <p class="small" style="opacity:0.6;margin-top:12px;">Used for reading cookies (<code>BOM-CART_ID</code>, <code>BOM-CAT</code>), computed fields, and shared UI state like user locale</p>
       </section>
 
       <!-- Slide 7b: How @client Fields Are Resolved -->
@@ -310,13 +346,24 @@ useEffect(() => {
   typePolicies: {
     Query: {
       fields: {
-        // This runs whenever a query reads `settings @client`
-        settings: {
-          read() {
-            return {
-              country: getCookie('BOM-COUNTRY') || 'US',
-              currency: getCookie('BOM-CURRENCY') || 'USD',
-            }
+        // `cartId @client` → reads from cookie
+        cartId: {
+          read() { return Cookies.get('BOM-CART_ID') || false }
+        },
+        // `customerAccessToken @client` → reads from cookie
+        customerAccessToken: {
+          read() { return Cookies.get('BOM-CAT') || '' }
+        },
+      }
+    },
+    Settings: {
+      fields: {
+        // `values @client` → transforms server data locally
+        values: {
+          read(_, { readField }) {
+            const resources = readField('resources')
+            if (!resources) return {}
+            return resources.reduce(...)
           }
         }
       }
@@ -372,88 +419,74 @@ const client = new ApolloClient({
       <section>
         <h2>📝 clientTypePolicies in Practice</h2>
         <pre><code class="language-js">// src/graphql/clientTypePolicies.js — shared by prod + tests
-export const clientTypePolicies = {
+const clientTypePolicies = {
   Query: {
     fields: {
-      settings: {
-        read() {
-          return {
-            country: getCookie('BOM-COUNTRY') || 'US',
-            currency: getCookie('BOM-CURRENCY') || 'USD',
-          }
-        }
-      }
+      cartId: {
+        read() { return Cookies.get('BOM-CART_ID') || false }
+      },
+      customerAccessToken: {
+        read() { return Cookies.get('BOM-CAT') || '' }
+      },
+      user: { merge: true },
+      localization: { merge: true },
+      referenceAttributes: { merge: true },
     }
   },
   Settings: {
     fields: {
       values: {
-        merge(existing, incoming) { return { ...existing, ...incoming } }
+        read(_, { readField }) {
+          const resources = readField('resources')
+          if (!resources) return {}
+          return resources.reduce((acc, { key, ...values }) =>
+            ({ ...acc, [key]: values }), {})
+        }
       }
     }
   },
-}</code></pre>
+}
+export default clientTypePolicies</code></pre>
         <p class="small" style="margin-top:16px;">If you add a new <code>@client</code> field, add it here &mdash; not in <code>cache.js</code> directly.</p>
       </section>
 
-      <!-- Slide 9: Why createTestCache? -->
+      <!-- Slide 9: Test MockedProvider Wrapper -->
       <section>
-        <h2>🧪 Why createTestCache?</h2>
-        <p class="small" style="text-align:left;">In v3, tests could create a bare <code>new InMemoryCache()</code> and everything worked &mdash; <code>@client</code> fields silently returned <code>undefined</code> without crashing, and most tests didn't exercise those code paths anyway.</p>
-        <p class="small" style="text-align:left;margin-top:12px;">In v4, a cache without the right type policies causes:</p>
+        <h2>🧪 Test MockedProvider Wrapper</h2>
+        <p class="small" style="text-align:left;">Apollo v4's <code>MockedProvider</code> doesn't set up <code>LocalState</code>, adds artificial delays, and requires exact variable matching. We wrap it in <code>src/test-utils/MockedProvider.tsx</code> using only public APIs:</p>
+        <pre><code class="language-js">import { MockedProvider as ApolloMockedProvider }
+  from '@apollo/client/testing/react'
+import { LocalState } from '@apollo/client/local-state'
+
+const MockedProvider = ({ children, mocks, cache, ... }) => (
+  &lt;ApolloMockedProvider
+    mocks={mocks ? withSubsetVariableMatching(mocks) : mocks}
+    cache={cache || createTestCache()}
+    localState={localState || new LocalState({})}
+    showWarnings={false}
+    mockLinkDefaultOptions={{ delay: 0 }}
+    ...
+  &gt;
+    {children}
+  &lt;/ApolloMockedProvider&gt;
+)</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:12px;">All 96 test/story files import from this wrapper instead of <code>@apollo/client/testing/react</code></p>
+      </section>
+
+      <!-- Slide 9b: What the Wrapper Handles -->
+      <section>
+        <h2>🔧 What the Wrapper Handles</h2>
         <ul>
-          <li><strong>Silent cache misses</strong> &mdash; components read <code>undefined</code> instead of cookie values, rendering wrong UI</li>
-          <li><strong>Merge failures</strong> &mdash; cache writes fail if the merge function is missing, causing test errors</li>
-          <li><strong>Drift from production</strong> &mdash; tests pass with a different cache config than prod, hiding real bugs</li>
+          <li><strong>LocalState injection</strong> &mdash; enables <code>@client</code> directive resolution (v4 requires opt-in)</li>
+          <li><strong>createTestCache()</strong> &mdash; shared <code>clientTypePolicies</code> so <code>@client</code> fields resolve the same as production</li>
+          <li><strong>Subset variable matching</strong> &mdash; <code>@export</code> directives inject extra variables at runtime; mocks shouldn't need to know about them</li>
+          <li><strong>Zero delay</strong> &mdash; v4 adds realistic 20&ndash;50ms mock delay by default; our tests expect instant responses</li>
+          <li><strong>Suppressed warnings</strong> &mdash; v4 warns on unmatched queries; v3 was silent</li>
         </ul>
-        <p class="small" style="text-align:left;margin-top:12px;"><code>createTestCache</code> solves this by always starting with the shared <code>clientTypePolicies</code> and deep-merging any test-specific overrides on top.</p>
+        <p class="small" style="margin-top:24px;opacity:0.7;">All public APIs &mdash; no version pin required. Uses <code>^4.1.6</code> semver.</p>
       </section>
 
-      <!-- Slide 9b: createTestCache in Practice -->
-      <section>
-        <h2>🧪 createTestCache in Practice</h2>
-        <div class="vs">
-          <div>
-            <div class="col-label">Before — bare cache, no @client policies</div>
-            <pre><code class="language-js">// v3: worked by accident
-const cache = new InMemoryCache()
-
-// @client fields silently return undefined
-// merge functions missing — but v3 didn't care</code></pre>
-          </div>
-          <div>
-            <div class="col-label">After — shared policies + test overrides</div>
-            <pre><code class="language-js">import { createTestCache }
-  from 'src/test-utils/createTestCache'
-
-const cache = createTestCache({
-  // test-specific overrides (deep-merged
-  // on top of shared clientTypePolicies)
-  Product: {
-    fields: {
-      price: { read: () => '$10' }
-    }
-  }
-})</code></pre>
-          </div>
-        </div>
-        <p class="small" style="opacity:0.6;margin-top:12px;">13 Storybook files + all test suites with custom caches were migrated to this pattern</p>
-      </section>
-
-      <!-- Slide 10: Test Compat Layer -->
-      <section>
-        <h2>🤝 Test Compat Layer</h2>
-        <p class="small"><code>MockedProvider</code> is wrapped in <code>jest.setup.ts</code> to restore v3-like behavior</p>
-        <ul>
-          <li>Zero default delay (v4 defaults to 100ms)</li>
-          <li>Automatic <code>LocalState({})</code> injection</li>
-          <li>Subset variable matching (handles <code>@export</code> injected vars)</li>
-          <li>Suppressed unmatched-query warnings</li>
-        </ul>
-        <p class="small" style="margin-top:24px;opacity:0.7;">No action needed &mdash; just import <code>MockedProvider</code> normally and it works.</p>
-      </section>
-
-      <!-- Slide 11: Null Safety -->
+      <!-- Slide 10: Null Safety -->
       <section>
         <h2>🛡️ Null Safety: Cache Policies</h2>
         <p class="small">v4 is stricter about <code>readField()</code> return values. Always null-check.</p>
@@ -476,7 +509,7 @@ const cache = createTestCache({
         </div>
       </section>
 
-      <!-- Slide 12: Nullable Query Data — Why -->
+      <!-- Slide 11: Nullable Query Data — Why -->
       <section>
         <h2>🛡️ Null Safety: Query Data</h2>
         <p class="small" style="text-align:left;">In v3, <code>apolloClient.query()</code> always returned <code>data</code> as a non-null object. If the query failed, it threw an error &mdash; you never had to check if <code>data</code> existed.</p>
@@ -489,7 +522,7 @@ const cache = createTestCache({
         <p class="small" style="opacity:0.6;margin-top:12px;">This is intentional &mdash; v3 was hiding potential null states behind overly optimistic types</p>
       </section>
 
-      <!-- Slide 12b: Nullable Query Data — Before/After -->
+      <!-- Slide 11b: Nullable Query Data — Before/After -->
       <section>
         <h2>🛡️ Nullable Data: Before / After</h2>
         <div class="vs">
@@ -523,10 +556,10 @@ setTitle(data.product.name)</code></pre>
         </div>
       </section>
 
-      <!-- Slide 12c: Nullable Data — Hive Analytics Example -->
+      <!-- Slide 11c: Nullable Data — Hive Analytics Example -->
       <section>
         <h2>🛒 Real Example: Hive Cart Events</h2>
-        <p class="small" style="text-align:left;">Our Hive analytics (<code>cartAdd</code>, <code>cartRemove</code>, <code>cartIncrement</code>) called <code>apolloClient.query()</code> and accessed <code>data</code> directly with non-null assertions. In v4, this could crash at runtime.</p>
+        <p class="small" style="text-align:left;">Our Hive analytics (<code>cartAdd</code>, <code>cartRemove</code>, <code>cartIncrement</code>) called <code>apolloClient.query()</code> and accessed <code>data</code> directly. In v4, <code>data</code> can be <code>undefined</code> &mdash; and a concurrent feature branch (QBS offers) added a third untyped query to each event.</p>
         <div class="vs">
           <div>
             <div class="col-label">Before — non-null assertion</div>
@@ -538,74 +571,64 @@ const product = data!.node
 trackCartAdd(product.title, product.price)</code></pre>
           </div>
           <div>
-            <div class="col-label">After — guard clause</div>
-            <pre><code class="language-js">const { data } = await apolloClient.query({
-  query: GET_PRODUCT_BY_GID
-})
-if (!data?.node) {
-  throw new Error(
-    'GET_PRODUCT_BY_GID returned no data'
-  )
-}
-const product = data.node
-trackCartAdd(product.title, product.price)</code></pre>
+            <div class="col-label">After — guard + QBS query</div>
+            <pre><code class="language-js">const [variantResult, cartResult, qbsResult]
+  = await Promise.all([
+    apolloClient.query({ query: VARIANT }),
+    apolloClient.query({ query: CART }),
+    apolloClient.query({ query: QBS_DATA }),
+  ])
+if (!variantResult.data?.node
+    || !cartResult.data?.cart) {
+  throw new Error('...')
+}</code></pre>
           </div>
         </div>
-        <p class="small" style="opacity:0.6;margin-top:12px;">Descriptive error messages make debugging easier than a generic <code>Cannot read property of null</code></p>
+        <p class="small" style="opacity:0.6;margin-top:12px;">Merge with main required combining v4 null safety (our branch) with QBS offer tracking (main) across 3 hive event files</p>
       </section>
 
-      <!-- Slide 13: By the Numbers -->
+      <!-- Slide 12: By the Numbers -->
       <section>
         <h2>📈 By the Numbers</h2>
         <div class="stat-grid">
           <div class="stat">
-            <div class="number">242</div>
+            <div class="number">240</div>
             <div class="label">Files Changed</div>
           </div>
           <div class="stat">
-            <div class="number">-29</div>
-            <div class="label">Net Lines (1,317 added / 1,346 removed)</div>
+            <div class="number">-104</div>
+            <div class="label">Net Lines (1,240 added / 1,344 removed)</div>
           </div>
           <div class="stat">
-            <div class="number">~200</div>
-            <div class="label">Files via Import Codemod</div>
+            <div class="number">96</div>
+            <div class="label">Tests &amp; Stories Migrated to MockedProvider Wrapper</div>
+          </div>
+          <div class="stat">
+            <div class="number">0</div>
+            <div class="label">Internal API Dependencies</div>
           </div>
         </div>
       </section>
 
-      <!-- Slide 13b: Why Pinned to Exact Version -->
+      <!-- Slide 12b: File Breakdown -->
       <section>
-        <h2>📌 Pinned to @apollo/client@4.1.6</h2>
-        <p class="small" style="text-align:left;">We use an <strong>exact</strong> version pin (<code>"4.1.6"</code> not <code>"^4.1.6"</code>) because our test compat layer depends on two <strong>internal</strong> (non-public) Apollo APIs:</p>
-        <pre><code class="language-js">// jest.setup.ts — test compat layer
-
-// 1. removeDirectivesFromDocument (internal)
-// Strips @client directives from queries before matching against mocks.
-// Without this, MockedProvider can't match queries that mix @client
-// and server fields — the mock has no @client fields, but the
-// component's query does.
-import { removeDirectivesFromDocument }
-  from '@apollo/client/utilities'
-
-// 2. LocalState (internal)
-// Injected into every MockedProvider so @client fields resolve
-// in tests the same way they do in production.
-import { LocalState } from '@apollo/client/local-state'</code></pre>
-        <p class="small" style="opacity:0.6;margin-top:12px;">Internal APIs have no semver guarantees &mdash; a patch release could rename or remove them</p>
+        <h2>📂 File Breakdown</h2>
+        <table class="breakdown">
+          <tr><th>Category</th><th>Files</th></tr>
+          <tr><td>Component source (imports, hooks, error handling, null safety)</td><td>91</td></tr>
+          <tr><td>Test files (<code>.spec.*</code>)</td><td>82</td></tr>
+          <tr><td>Next.js app (<code>apps/shop/</code>)</td><td>23</td></tr>
+          <tr><td>Storybook stories (<code>.stories.*</code>)</td><td>18</td></tr>
+          <tr><td>Packages (hive, shopify)</td><td>9</td></tr>
+          <tr><td>GraphQL / cache infra (<code>src/graphql/</code>)</td><td>4</td></tr>
+          <tr><td>Config (package.json, jest.setup, yarn.lock)</td><td>4</td></tr>
+          <tr><td>Test utilities (<code>src/test-utils/</code>)</td><td>2</td></tr>
+          <tr><td>Storybook config</td><td>1</td></tr>
+        </table>
+        <p class="small" style="opacity:0.6;margin-top:16px;">Bulk of files are mechanical import path updates (components + tests). The interesting changes are in <code>apps/shop/</code>, <code>src/graphql/</code>, and <code>src/test-utils/</code>.</p>
       </section>
 
-      <!-- Slide 13c: What This Means for Upgrades -->
-      <section>
-        <h2>🔮 What This Means for Future Upgrades</h2>
-        <ul>
-          <li><strong>Don't bump Apollo without testing</strong> &mdash; even a patch release (4.1.6 → 4.1.7) could break the test layer if internal APIs change</li>
-          <li><strong>Upgrade process</strong> &mdash; bump the version, run the full test suite, check that <code>removeDirectivesFromDocument</code> and <code>LocalState</code> still exist and work</li>
-          <li><strong>Long-term fix</strong> &mdash; if Apollo makes these APIs public (or provides official alternatives), we can switch to <code>^</code> semver and stop pinning</li>
-        </ul>
-        <p class="small" style="text-align:left;margin-top:16px;">The internal API usage is tracked with <code>TODO(GLAM-1017)</code> comments in <code>jest.setup.ts</code> so future engineers know exactly where the coupling is.</p>
-      </section>
-
-      <!-- Slide 14: Key Gotchas — Overview -->
+      <!-- Slide 13: Key Gotchas — Overview -->
       <section>
         <h2>⚠️ Key Gotchas Found</h2>
         <ul>
@@ -617,19 +640,25 @@ import { LocalState } from '@apollo/client/local-state'</code></pre>
         <p class="small" style="opacity:0.6;margin-top:16px;">Each of these was a subtle behavioral change between v3 and v4 &mdash; no compile errors, no test failures, just broken behavior at runtime</p>
       </section>
 
-      <!-- Slide 14b: QuickAdd Silent Failures -->
+      <!-- Slide 13b: QuickAdd Silent Failures -->
       <section>
         <h2>👻 Gotcha: QuickAdd Silent Failures</h2>
         <p class="small" style="text-align:left;"><strong>The bug:</strong> User clicks "Quick Add" on a variant, it works. They click the same variant again &mdash; nothing happens. No error, no feedback, item just doesn't get added to cart.</p>
-        <p class="small" style="text-align:left;margin-top:12px;"><strong>Why:</strong> QuickAdd uses <code>useLazyQuery</code> to fetch variant data, then calls <code>handleAddToCart</code> when data arrives. In v3, re-calling the lazy query with the same variables always triggered <code>onCompleted</code>. In v4, <code>onCompleted</code> is gone and we use <code>useEffect([data])</code> &mdash; but if the result is already cached, <code>data</code> doesn't change, so the effect doesn't fire.</p>
-        <pre><code class="language-js">// Fix: skip the cache entirely so every call returns "new" data
-const [fetchVariant] = useLazyQuery(VARIANT_QUERY, {
-  fetchPolicy: 'no-cache', // ← forces a network request every time
-})</code></pre>
-        <p class="small" style="opacity:0.6;margin-top:12px;">This only affects lazy queries where the side effect (add to cart) must run every time, not just when data changes</p>
+        <p class="small" style="text-align:left;margin-top:12px;"><strong>Why:</strong> QuickAdd used <code>useLazyQuery</code> with <code>onCompleted</code> to trigger <code>handleAddToCart</code> when data arrived. In v3, re-calling the lazy query with the same variables always triggered <code>onCompleted</code>. In v4, <code>onCompleted</code> is gone &mdash; so if you replace it with <code>useEffect([data])</code>, cached results don't fire the effect.</p>
+        <pre><code class="language-js">// Fix: await the lazy query directly in the click handler
+const [getPimData] = useLazyQuery(PRODUCT_VARIANT_PIM_DATA)
+
+// Inside onClick:
+const { data } = await getPimData({
+  variables: { ids: [variant.id] }
+})
+if (data) {
+  handleAddToCart({ currentVariant: variant, pimData: data... })
+}</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:12px;">By awaiting the lazy query result directly (instead of reacting to state changes), the add-to-cart fires every click regardless of caching</p>
       </section>
 
-      <!-- Slide 14c: Flaky Test Timeouts -->
+      <!-- Slide 13c: Flaky Test Timeouts -->
       <section>
         <h2>⏰ Gotcha: Flaky Test Timeouts</h2>
         <p class="small" style="text-align:left;"><strong>The bug:</strong> Several tests that passed reliably in v3 started intermittently timing out at 5 seconds in CI.</p>
@@ -653,7 +682,7 @@ expect(el).toBeVisible()</code></pre>
         <p class="small" style="opacity:0.6;margin-top:12px;">v3's timing was more forgiving; v4's async rendering exposed these latent issues</p>
       </section>
 
-      <!-- Slide 14d: Lost Datadog Errors -->
+      <!-- Slide 13d: Lost Datadog Errors -->
       <section>
         <h2>🐕 Gotcha: Lost Datadog Errors</h2>
         <p class="small" style="text-align:left;"><strong>The bug:</strong> After the upgrade, GraphQL errors on PDP stopped appearing in Datadog RUM.</p>
@@ -670,7 +699,7 @@ if (error &amp;&amp; errorPolicy === 'all') return  // already logged by error l
 if (error) DD_RUM.addError(error)</code></pre>
       </section>
 
-      <!-- Slide 14e: Cache Eviction Crashes -->
+      <!-- Slide 13e: Cache Eviction Crashes -->
       <section>
         <h2>💥 Gotcha: Cache Eviction Crashes</h2>
         <p class="small" style="text-align:left;"><strong>The bug:</strong> Occasional <code>Cannot read properties of null</code> crashes in production with no clear reproduction steps.</p>
@@ -700,7 +729,7 @@ if (error) DD_RUM.addError(error)</code></pre>
         <p class="small" style="opacity:0.6;margin-top:12px;">Hard to catch in dev/testing because it only happens when cache GC runs under memory pressure</p>
       </section>
 
-      <!-- Slide 15: Checklist -->
+      <!-- Slide 14: Checklist -->
       <section>
         <h2>✅ Checklist for New Code</h2>
         <ul class="checklist">
@@ -709,12 +738,13 @@ if (error) DD_RUM.addError(error)</code></pre>
           <li>Use type guards (<code>CombinedGraphQLErrors.is()</code>) not property checks</li>
           <li>No <code>onCompleted</code>/<code>onError</code> on queries &mdash; use <code>useEffect</code></li>
           <li>Null-check all <code>readField()</code> calls in cache policies</li>
-          <li>Use <code>createTestCache()</code> in tests, not raw <code>InMemoryCache</code></li>
+          <li>Import <code>MockedProvider</code> from <code>src/test-utils/MockedProvider</code> in tests</li>
+          <li>Use <code>createTestCache()</code> for custom caches, not raw <code>InMemoryCache</code></li>
           <li>Add new <code>@client</code> fields to <code>clientTypePolicies.js</code></li>
         </ul>
       </section>
 
-      <!-- Slide 16: Questions -->
+      <!-- Slide 15: Questions -->
       <section>
         <h1>🙋 Questions?</h1>
         <p class="small" style="opacity:0.5;margin-top:32px;">PR: GLAM-1017 &middot; Jira: <a href="https://bombas.atlassian.net/browse/GLAM-1017">GLAM-1017</a></p>
