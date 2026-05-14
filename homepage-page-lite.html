@@ -46,11 +46,15 @@
         <h1>⚡ Homepage<br/>PAGE_LITE</h1>
         <p style="opacity:0.7;">GLAM-1101 &middot; Bombas Frontend</p>
         <p class="small" style="opacity:0.5;">SSR/client split + deferred refetch — homepage FCP regression fix</p>
+        <img src="https://media.giphy.com/media/3o7aDdesW9zidyoVi0/giphy.gif" alt="" style="margin-top:24px;max-height:200px;border-radius:8px;" />
       </section>
 
       <!-- 2: The problem -->
       <section>
-        <h2>📈 The Problem</h2>
+        <h2 style="display:flex;align-items:center;justify-content:center;gap:16px;">
+          <span>📈 The Problem</span>
+          <img src="https://media.giphy.com/media/tZyxxR4lUIRnTgIzl9/200.gif" alt="" style="max-height:80px;border-radius:6px;" />
+        </h2>
         <p class="small" style="text-align:left;">Homepage <code>Page</code> GraphQL response grew from ~848 KB to <strong>~1.88 MB at P75</strong> between Apr 7 and May 6. FCP P75 tracked the payload growth from mid-April on. No code change drove it — two Contentful publishes swapped <code>productCarouselW</code> entries for higher-variant products.</p>
         <table class="breakdown">
           <tr><th>Date (UTC)</th><th>Contentful publish</th><th>Variants Δ</th><th>Page size Δ</th></tr>
@@ -338,7 +342,7 @@ SkeletonCard swallows the sizing props
     request: 'PAGE hydration'
   });
 }</code></pre>
-        <p class="small" style="opacity:0.6;margin-top:10px;">The IO trigger gate is reset on catch so a later intersection can retry. Back-nav users (sentinel pre-in-view, observer skipped) can't recover from a transient failure — accepted UX.</p>
+        <p class="small" style="opacity:0.6;margin-top:10px;">The IO trigger gate is reset on catch so a later intersection can retry. Back-nav users (sentinel pre-in-view, observer skipped) can't recover from a transient failure — gap, fixing in a follow-up.</p>
       </section>
 
       <!-- 13: Free trim -->
@@ -399,22 +403,67 @@ variants {
               <li><strong><code>Color.images</code> schema addition.</strong> Dedupe images per color → Product ships ~150 KB instead of 274 KB. Shrinks client refetch from 1.88 MB → ~150 KB.</li>
               <li><strong>Edge-cache revisit</strong> for <code>/pages/homepage</code> — back on the table now that SSR HTML is 758 KB.</li>
               <li><strong>Extend PAGE_LITE</strong> to <code>/pages/[handle]</code> and <code>/size-guide</code>. Near-clone of the GSSP + deferred-refetch wiring. ~1 day.</li>
+              <li><strong>Back-nav retry trigger.</strong> Scroll listener or delayed retry on <code>.catch()</code> — so a failed one-shot idle fetch isn't terminal for back-nav users.</li>
             </ul>
           </div>
         </div>
       </section>
 
-      <!-- 16: Mental model + Q&A -->
+      <!-- 16: Sharp edges deep-dive -->
       <section>
-        <h2>🧭 Take Away</h2>
-        <ul>
-          <li>SSR/client split via normalized-cache identity works because Apollo cares about <code>{__typename, id}</code>, not query shape.</li>
-          <li>Lite fragments must propagate up: <code>ProductCard → CardSection → TabContainer → Page</code>. Any container that holds cards needs a lite variant.</li>
-          <li>Layered deferral: IntersectionObserver (scroll) → <code>requestIdleCallback</code> (idle) → <code>setTimeout</code> (fallback).</li>
-          <li>CLS protection needs skeleton and real card to occupy identical slot dimensions.</li>
-          <li>Memo dep arrays: when length is constant but shape changes, depend on the reference.</li>
+        <h2>⚠️ Sharp Edges</h2>
+        <div class="vs">
+          <div>
+            <div class="col-label">Structural lite detection</div>
+            <pre><code class="language-tsx">// LiteFragment selects { __typename, id }.
+// No field exists to flag isLite — so the
+// check has to be structural.
+
+// ❌ Crashes on SSR pass:
+const { title } = card;
+title.toLowerCase();    // TypeError
+
+// ✅ Guard before reading:
+if (!('variants' in card)) {
+  return &lt;SkeletonCard key={card.id} /&gt;;
+}
+const { title, variants } = card;</code></pre>
+            <p class="tiny" style="opacity:0.6;margin-top:6px;">No type-level enforcement — every new ProductCard consumer must shape-guard, or code review catches it.</p>
+          </div>
+          <div>
+            <div class="col-label">Back-nav has no retry path</div>
+            <pre><code class="language-ts">// IO observer is the only retriable trigger.
+// rIC / setTimeout each fire ONCE.
+
+if (!alreadyInView) {
+  observer = new IO(/* ... */);   // skipped on
+}                                  // back-nav
+
+w.requestIdleCallback(trigger, { timeout: 3000 });
+// one-shot. catch() resets `triggered`,
+// but rIC will not fire again.
+
+// Back-nav + failed PAGE fetch
+//   → no remaining trigger
+//   → skeletons stick until reload.</code></pre>
+            <p class="tiny" style="opacity:0.6;margin-top:6px;">Bounded (back-nav ∩ transient PAGE failure) but reload-as-recovery is the wrong UX. Promoting to a follow-up, not "accepted."</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 17: Mental model + Q&A -->
+      <section>
+        <h2 style="display:flex;align-items:center;justify-content:center;gap:16px;">
+          <span>🧭 Take Away</span>
+          <img src="https://media.giphy.com/media/Q6qsZMNirCEO9hnxfk/200.gif" alt="" style="max-height:80px;border-radius:6px;" />
+        </h2>
+        <ul class="small">
+          <li>Apollo cache keys on <code>{__typename, id}</code> — SSR and client can query the same entity with different shapes.</li>
+          <li>Lite fragments propagate up the whole container chain (Card → Section → Tab → Page).</li>
+          <li>Layered deferral: IO → <code>requestIdleCallback</code> → <code>setTimeout</code>.</li>
+          <li>Skeleton and real card must occupy identical slot dimensions or CLS regresses.</li>
         </ul>
-        <p class="small" style="margin-top:24px;opacity:0.6;">
+        <p class="tiny" style="margin-top:20px;opacity:0.6;">
           PR: <a href="https://github.com/bombas/bombas/pull/7516">bombas/bombas#7516</a> &middot;
           Jira: <a href="https://bombas.atlassian.net/browse/GLAM-1101">GLAM-1101</a> &middot;
           <a href="https://www.notion.so/bombas/Homepage-FCP-regression-investigation-recap-Apr-2026-34b7d936a607812f963acd88d35fbb9a">Notion recap</a>
