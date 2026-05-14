@@ -230,7 +230,7 @@ const trigger = () =&gt; {
 if (sentinelRef.current &amp;&amp; 'IntersectionObserver' in window) {
   const rect = sentinelRef.current.getBoundingClientRect();
   const alreadyInView = rect.top &lt; window.innerHeight &amp;&amp; rect.bottom &gt; 0;
-  if (!alreadyInView) {                          // skip back-nav case
+  if (!alreadyInView) {                          // skip if already in view
     observer = new IntersectionObserver(es =&gt; {
       if (es.some(e =&gt; e.isIntersecting)) trigger();
     });
@@ -342,7 +342,7 @@ SkeletonCard swallows the sizing props
     request: 'PAGE hydration'
   });
 }</code></pre>
-        <p class="small" style="opacity:0.6;margin-top:10px;">The IO trigger gate is reset on catch so a later intersection can retry. Back-nav users (sentinel pre-in-view, observer skipped) can't recover from a transient failure — gap, fixing in a follow-up.</p>
+        <p class="small" style="opacity:0.6;margin-top:10px;">The IO trigger gate is reset on catch so a later intersection can retry.</p>
       </section>
 
       <!-- 13: Free trim -->
@@ -394,7 +394,6 @@ variants {
               <li>Full payload still parsed eventually — deferral just moves it out of the FCP/TBT/INP windows.</li>
               <li>Two round-trips on cold cache (PAGE_LITE + PAGE).</li>
               <li>Lite detection is structural — destructuring <code>card.title</code> without checking lite-ness crashes.</li>
-              <li>Back-nav refetch failures: skeletons stick until reload.</li>
             </ul>
           </div>
           <div>
@@ -403,52 +402,37 @@ variants {
               <li><strong><code>Color.images</code> schema addition.</strong> Dedupe images per color → Product ships ~150 KB instead of 274 KB. Shrinks client refetch from 1.88 MB → ~150 KB.</li>
               <li><strong>Edge-cache revisit</strong> for <code>/pages/homepage</code> — back on the table now that SSR HTML is 758 KB.</li>
               <li><strong>Extend PAGE_LITE</strong> to <code>/pages/[handle]</code> and <code>/size-guide</code>. Near-clone of the GSSP + deferred-refetch wiring. ~1 day.</li>
-              <li><strong>Back-nav retry trigger.</strong> Scroll listener or delayed retry on <code>.catch()</code> — so a failed one-shot idle fetch isn't terminal for back-nav users.</li>
             </ul>
           </div>
         </div>
       </section>
 
-      <!-- 16: Sharp edges deep-dive -->
+      <!-- 16: Sharp edge — structural lite detection -->
       <section>
-        <h2>⚠️ Sharp Edges</h2>
+        <h2>⚠️ Sharp Edge — Structural Detection</h2>
+        <p class="small" style="text-align:left;">LiteFragment selects <code>{ __typename, id }</code> only. No field exists to flag <code>isLite</code>, so detection has to be structural. Every ProductCard consumer must shape-guard before reading <code>title</code> / <code>variants</code> / etc.</p>
         <div class="vs">
           <div>
-            <div class="col-label">Structural lite detection</div>
-            <pre><code class="language-tsx">// LiteFragment selects { __typename, id }.
-// No field exists to flag isLite — so the
-// check has to be structural.
+            <div class="col-label">❌ Crashes on the SSR pass</div>
+            <pre><code class="language-tsx">// `card` is the lite shape { __typename, id }
+// on the first render — no `title` field yet.
 
-// ❌ Crashes on SSR pass:
 const { title } = card;
-title.toLowerCase();    // TypeError
+title.toLowerCase();   // TypeError</code></pre>
+          </div>
+          <div>
+            <div class="col-label">✅ Guard before reading</div>
+            <pre><code class="language-tsx">// 'variants' is full-payload only.
+// OOS products carry variants: [], so
+// presence (not truthiness) is the check.
 
-// ✅ Guard before reading:
 if (!('variants' in card)) {
   return &lt;SkeletonCard key={card.id} /&gt;;
 }
 const { title, variants } = card;</code></pre>
-            <p class="tiny" style="opacity:0.6;margin-top:6px;">No type-level enforcement — every new ProductCard consumer must shape-guard, or code review catches it.</p>
-          </div>
-          <div>
-            <div class="col-label">Back-nav has no retry path</div>
-            <pre><code class="language-ts">// IO observer is the only retriable trigger.
-// rIC / setTimeout each fire ONCE.
-
-if (!alreadyInView) {
-  observer = new IO(/* ... */);   // skipped on
-}                                  // back-nav
-
-w.requestIdleCallback(trigger, { timeout: 3000 });
-// one-shot. catch() resets `triggered`,
-// but rIC will not fire again.
-
-// Back-nav + failed PAGE fetch
-//   → no remaining trigger
-//   → skeletons stick until reload.</code></pre>
-            <p class="tiny" style="opacity:0.6;margin-top:6px;">Bounded (back-nav ∩ transient PAGE failure) but reload-as-recovery is the wrong UX. Promoting to a follow-up, not "accepted."</p>
           </div>
         </div>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">No type-level enforcement — code review is the only gate. Worth promoting to a discriminated union in a follow-up.</p>
       </section>
 
       <!-- 17: Mental model + Q&A -->
