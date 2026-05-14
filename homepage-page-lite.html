@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Homepage PAGE_LITE — SSR/Client Split</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/theme/black.css" id="theme" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/plugin/highlight/monokai.css" />
+  <style>
+    :root {
+      --r-heading-color: #58c4dc;
+      --r-link-color: #58c4dc;
+    }
+    .reveal h1, .reveal h2, .reveal h3 { text-transform: none; }
+    .reveal pre { width: 100%; font-size: 0.44em; }
+    .reveal pre code { max-height: 540px; padding: 16px; }
+    .reveal .small { font-size: 0.6em; }
+    .reveal .tiny { font-size: 0.5em; }
+    .reveal .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; text-align: center; margin-top: 24px; }
+    .reveal .stat-grid.three { grid-template-columns: 1fr 1fr 1fr; }
+    .reveal .stat-grid .stat { background: rgba(88,196,220,0.1); border-radius: 12px; padding: 18px; }
+    .reveal .stat-grid .stat .number { font-size: 1.7em; font-weight: bold; color: #58c4dc; }
+    .reveal .stat-grid .stat .label { font-size: 0.6em; opacity: 0.8; margin-top: 6px; }
+    .reveal .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .reveal .vs .col-label { font-size: 0.55em; opacity: 0.6; margin-bottom: 4px; }
+    .reveal ul { text-align: left; }
+    .reveal li { margin-bottom: 0.4em; }
+    .reveal table.breakdown { width: 100%; font-size: 0.55em; border-collapse: collapse; margin-top: 14px; }
+    .reveal table.breakdown th { text-align: left; color: #58c4dc; border-bottom: 1px solid rgba(88,196,220,0.3); padding: 6px 12px; }
+    .reveal table.breakdown td { padding: 6px 12px; }
+    .reveal table.breakdown td.num, .reveal table.breakdown td:last-child { text-align: right; font-weight: bold; color: #58c4dc; }
+    .reveal table.breakdown tr:nth-child(even) { background: rgba(255,255,255,0.03); }
+    .reveal .flow { display: flex; justify-content: space-between; align-items: stretch; gap: 10px; margin-top: 16px; }
+    .reveal .flow .step { flex: 1; background: rgba(88,196,220,0.08); border: 1px solid rgba(88,196,220,0.25); border-radius: 10px; padding: 12px; font-size: 0.5em; }
+    .reveal .flow .step .t { color: #58c4dc; font-weight: bold; margin-bottom: 6px; font-size: 1.15em; }
+    .reveal .flow .arrow { display: flex; align-items: center; color: #58c4dc; font-size: 1.3em; }
+  </style>
+</head>
+<body>
+  <div class="reveal">
+    <div class="slides">
+
+      <!-- 1: Title -->
+      <section>
+        <h1>⚡ Homepage<br/>PAGE_LITE</h1>
+        <p style="opacity:0.7;">GLAM-1101 &middot; Bombas Frontend</p>
+        <p class="small" style="opacity:0.5;">SSR/client split + deferred refetch — homepage FCP regression fix</p>
+      </section>
+
+      <!-- 2: The problem -->
+      <section>
+        <h2>📈 The Problem</h2>
+        <p class="small" style="text-align:left;">Homepage <code>Page</code> GraphQL response grew from ~848 KB to <strong>~1.88 MB at P75</strong> between Apr 7 and May 6. FCP P75 tracked the payload growth from mid-April on. No code change drove it — two Contentful publishes swapped <code>productCarouselW</code> entries for higher-variant products.</p>
+        <table class="breakdown">
+          <tr><th>Date (UTC)</th><th>Contentful publish</th><th>Variants Δ</th><th>Page size Δ</th></tr>
+          <tr><td>Apr 14, 20:56</td><td>Friday Clog → Friday Sandal</td><td class="num">+84</td><td class="num">+395 KB</td></tr>
+          <tr><td>May 1, 14:54</td><td>Beach Day / Garden Party HC / Summer Ragg → Lightweight / Run Ankle / Susan Alexandra</td><td class="num">+99</td><td class="num">+420 KB</td></tr>
+        </table>
+        <p class="tiny" style="opacity:0.6;margin-top:12px;">Every cold homepage request paid the full cost. The fix had to be structural — content editors will keep doing this.</p>
+      </section>
+
+      <!-- 3: Anatomy -->
+      <section>
+        <h2>🔬 Anatomy of the Bloat</h2>
+        <div class="stat-grid three">
+          <div class="stat">
+            <div class="number">94%</div>
+            <div class="label">of the 1.88 MB is <strong>16 fully-expanded Products</strong></div>
+          </div>
+          <div class="stat">
+            <div class="number">98.7%</div>
+            <div class="label">of each Product is <code>variants[]</code> (avg 46 variants)</div>
+          </div>
+          <div class="stat">
+            <div class="number">2×</div>
+            <div class="label">ResponsiveContainer ships every section twice (<code>desktopOnly</code> + <code>mobileOnly</code>)</div>
+          </div>
+        </div>
+        <p class="small" style="text-align:left;margin-top:18px;">The SSR HTML doesn't need any of this to render the first paint. Hero, mission, content cards above the fold are unrelated. Products only matter once their carousels become visible.</p>
+      </section>
+
+      <!-- 4: Strategy -->
+      <section>
+        <h2>💡 The Strategy</h2>
+        <p class="small" style="text-align:left;">Split the homepage query into two passes. Same component tree, same data shape — it just arrives in two slices.</p>
+        <div class="flow">
+          <div class="step">
+            <div class="t">SSR</div>
+            <code>PAGE_LITE</code>: Product cards ship as <code>{ __typename, id }</code> only. ContentCard &amp; Video keep full fragments.
+          </div>
+          <div class="arrow">→</div>
+          <div class="step">
+            <div class="t">First paint</div>
+            Above-the-fold HTML renders. Below-the-fold Product slots render <code>SkeletonCard</code>s.
+          </div>
+          <div class="arrow">→</div>
+          <div class="step">
+            <div class="t">Deferred refetch</div>
+            <code>useLazyQuery(PAGE)</code> with <code>cache-first</code>, fired <em>after</em> FCP.
+          </div>
+          <div class="arrow">→</div>
+          <div class="step">
+            <div class="t">Hydrate in place</div>
+            Apollo writes into the same <code>Product:{id}</code> entries. Sections re-render with full data.
+          </div>
+        </div>
+      </section>
+
+      <!-- 5: Why Apollo cache makes this trivial -->
+      <section>
+        <h2>🧬 Why This Works</h2>
+        <p class="small" style="text-align:left;">Apollo's normalized cache stores every object by <code>{__typename}:{id}</code>. PAGE_LITE and PAGE write into the same entries — watchers re-render automatically. No manual state plumbing.</p>
+        <pre><code class="language-js">// After PAGE_LITE (SSR):
+"Product:gid://shopify/Product/123": { __typename: "Product", id: "..." }
+
+// After PAGE refetch — same key, hydrated in place:
+"Product:gid://shopify/Product/123": {
+  __typename: "Product", id: "...",
+  title: "Friday Sandal", variants: [ /* 112 entries */ ], ...
+}</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:12px;">Every <code>&lt;CardSection&gt;</code> subscribed to that key re-renders with the enriched cards — no <code>setState</code>, no prop drilling.</p>
+      </section>
+
+      <!-- 6: The lite fragment -->
+      <section>
+        <h2>📄 The Lite Fragment</h2>
+        <p class="small" style="text-align:left;">A two-field fragment for cache identity, paired with a parallel <code>CardSectionLiteFragment</code> that swaps the <code>cards</code> selection.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">ProductCard.gql.js</div>
+            <pre><code class="language-js">// Cache-key only. PAGE_LITE uses this;
+// useLazyQuery(PAGE) later hydrates
+// the rest into the same Product:{id}.
+export const ProductCardProductLiteFragment = gql`
+  fragment ProductCardProductLiteFragment on Product {
+    __typename
+    id
+  }
+`;</code></pre>
+          </div>
+          <div>
+            <div class="col-label">CardSection.gql.ts</div>
+            <pre><code class="language-js">export const CardSectionLiteFragment = gql`
+  fragment CardSectionLiteFragment on CardSection {
+    ...CardSectionBaseFieldsFragment
+    cards {
+      __typename
+      ...ContentCardFragment
+      ...VideoFragment
+      ...ProductCardProductLiteFragment
+    }
+  }
+`;</code></pre>
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">A shared <code>CardSectionBaseFieldsFragment</code> keeps full and lite in sync — only the <code>cards</code> selection diverges.</p>
+      </section>
+
+      <!-- 7: Mirroring -->
+      <section>
+        <h2>🪞 Mirroring Lite/Full at Every Level</h2>
+        <p class="small" style="text-align:left;">Components that contain product cards expose a <code>.liteFragment</code> alongside their full one. PAGE_LITE composes only the lite versions.</p>
+        <table class="breakdown">
+          <tr><th>Component</th><th>Full fragment</th><th>Lite fragment</th></tr>
+          <tr><td>ProductCard</td><td><code>ProductCardProductFragment</code></td><td><code>ProductCardProductLiteFragment</code></td></tr>
+          <tr><td>CardSection</td><td><code>CardSectionFragment</code></td><td><code>CardSectionLiteFragment</code></td></tr>
+          <tr><td>ResponsiveContainer</td><td><code>ResponsiveContainerFragment</code></td><td><code>ResponsiveContainerLiteFragment</code></td></tr>
+          <tr><td>TabContainer</td><td><code>TabContainerFragment</code></td><td><code>TabContainerLiteFragment</code></td></tr>
+        </table>
+        <p class="tiny" style="opacity:0.6;margin-top:12px;">TabContainer matters because nested CardSections inside tabs need the same lazy treatment — otherwise a tabbed section silently ships full Products via the lite query.</p>
+      </section>
+
+      <!-- 8: SSR + client (the split, side-by-side) -->
+      <section>
+        <h2>🔀 The Split — SSR vs Client</h2>
+        <div class="vs">
+          <div>
+            <div class="col-label">SSR — apps/shop/pages/index.tsx (GSSP)</div>
+            <pre><code class="language-js">// PAGE_LITE: Product members ship as
+// `{ __typename, id }`, hydrated client-side
+// via useLazyQuery(PAGE).
+client.query&lt;PageData&gt;({
+  query: PAGE_LITE,
+  variables: {
+    path: '/pages/homepage',
+    preview
+  },
+  context: { /* ... */ },
+})</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Client — HomePage component</div>
+            <pre><code class="language-ts">// cache-first: PAGE_LITE seeded cache
+// entries with { __typename, id } only,
+// so PAGE's broader selection misses and
+// forces the network fetch.
+const [fetchFullPage, { data: fullPageData, error }] =
+  useLazyQuery&lt;PageData&gt;(PAGE, {
+    fetchPolicy: 'cache-first'
+  });
+
+const enrichedModules = useMemo(
+  () =&gt; fullPageData?.page?.sections ?? modules,
+  [fullPageData, modules]
+);</code></pre>
+          </div>
+        </div>
+        <p class="small" style="opacity:0.6;margin-top:12px;"><strong>One-line GSSP swap.</strong> Client refetches the full payload; <code>enrichedModules</code> falls back to the SSR <code>modules</code> until PAGE lands.</p>
+      </section>
+
+      <!-- 9: Deferred trigger -->
+      <section>
+        <h2>⏳ Deferring the Refetch</h2>
+        <p class="small" style="text-align:left;">Firing PAGE on mount would put 1.88 MB of JSON parse + cache writes in the FCP/TBT window. We push that work past FCP and out of the active input window (protects INP). Three triggers, first to fire wins:</p>
+        <pre><code class="language-ts">let triggered = false;
+const trigger = () =&gt; {
+  if (triggered) return;
+  triggered = true;
+  fetchFullPage({ variables: { path: '/pages/homepage', preview }, /* ... */ })
+    .catch(() =&gt; { triggered = false; /* allow IO retry */ });
+};
+
+// 1. IntersectionObserver sentinel (1px div at top: 100vh, anchored to ContentContainer).
+//    Fires when the user scrolls past the fold.
+if (sentinelRef.current &amp;&amp; 'IntersectionObserver' in window) {
+  const rect = sentinelRef.current.getBoundingClientRect();
+  const alreadyInView = rect.top &lt; window.innerHeight &amp;&amp; rect.bottom &gt; 0;
+  if (!alreadyInView) {                          // skip back-nav case
+    observer = new IntersectionObserver(es =&gt; {
+      if (es.some(e =&gt; e.isIntersecting)) trigger();
+    });
+    observer.observe(sentinelRef.current);
+  }
+}
+
+// 2. requestIdleCallback with 3s timeout — fires for non-scrolling users.
+// 3. setTimeout(2s) — fallback for browsers without requestIdleCallback.
+if (typeof w.requestIdleCallback === 'function') {
+  idleId = w.requestIdleCallback(trigger, { timeout: 3000 });
+} else {
+  timeoutId = setTimeout(trigger, 2000);
+}</code></pre>
+        <p class="tiny" style="opacity:0.6;margin-top:8px;">No <code>rootMargin</code> — a bottom margin would intersect the sentinel on initial paint and defeat the deferral.</p>
+      </section>
+
+      <!-- 10: SkeletonCard + CLS -->
+      <section>
+        <h2>🦴 SkeletonCards Hold the Slots</h2>
+        <p class="small" style="text-align:left;">Lite Products have no <code>title</code>, no <code>variants</code>. CardSection detects the lite shape <em>structurally</em> and renders a SkeletonCard sized identically to the eventual ProductCard.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">CardSection.tsx — lite detection</div>
+            <pre><code class="language-tsx">// OOS products carry `variants: []`, so
+// checking presence beats `!card.title`.
+if (!('variants' in card)) {
+  return isCarousel ? (
+    &lt;Styled.Card
+      as={SkeletonCard}
+      key={card.id}
+      smallScreenAcross={smallScreenAcross}
+      mediumScreenAcross={mediumScreenAcross}
+      largeScreenAcross={largeScreenAcross}
+      gutter={gutter}
+      totalGridColumns={isTenColumnGrid ? 10 : 12}
+    /&gt;
+  ) : (
+    &lt;SkeletonCard key={card.id} aria-hidden /&gt;
+  );
+}</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Why CLS stays at 0</div>
+            <pre><code class="language-text">Carousel: SkeletonCard inherits
+  Styled.Card's computed width via
+  `as={SkeletonCard}` — same gutter,
+  same screensAcross as the hydrated card.
+
+Grid: parent uses grid-auto-flow: dense,
+  so a bare child fills the next track.
+
+SkeletonCard swallows the sizing props
+  (_smallScreenAcross, _gutter, ...)
+  so they don't leak onto the DOM div
+  (React warning + [object Object] attr).</code></pre>
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Local Lighthouse: CLS unchanged at 0.004.</p>
+      </section>
+
+      <!-- 11: useMemo dep gotcha -->
+      <section>
+        <h2>🧠 The Dep-Array Gotcha</h2>
+        <p class="small" style="text-align:left;">CardSection's memoized slide config keyed off <code>enhancedCardsToDisplay.length</code>. Card count doesn't change between PAGE_LITE and PAGE — only the <em>shape</em> does — so the memo never invalidated and stale slide dimensions stuck.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">Before — length</div>
+            <pre><code class="language-js">[
+  medium, large,
+  enhancedCardsToDisplay.length,
+  isGalleryLayout,
+  visibleSlidesCount,
+  getUseAspectRatio
+]</code></pre>
+          </div>
+          <div>
+            <div class="col-label">After — reference</div>
+            <pre><code class="language-js">// Use the array, not its length:
+// needed for PAGE_LITE → PAGE swap.
+[
+  medium, large,
+  enhancedCardsToDisplay,
+  isGalleryLayout,
+  visibleSlidesCount,
+  getUseAspectRatio
+]</code></pre>
+          </div>
+        </div>
+        <p class="small" style="opacity:0.6;margin-top:10px;"><strong>Pattern:</strong> when the same array length can hold different element shapes, depend on the array reference, not its length.</p>
+      </section>
+
+      <!-- 12: Error handling -->
+      <section>
+        <h2>🐕 Errors → Datadog RUM</h2>
+        <p class="small" style="text-align:left;">If the lazy PAGE fetch fails, skeletons stick until reload. No retry, no toast. The failure is reported using the v4 discriminated-error API:</p>
+        <pre><code class="language-ts">if (CombinedGraphQLErrors.is(fullPageError)) {
+  fullPageError.errors.forEach((e) =&gt; {
+    window.DD_RUM?.addError(e, {
+      location: 'HomePage',
+      type: 'graphQL',
+      request: 'PAGE hydration'
+    });
+  });
+} else {
+  window.DD_RUM?.addError(fullPageError, {
+    location: 'HomePage',
+    type: 'network',
+    request: 'PAGE hydration'
+  });
+}</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:10px;">The IO trigger gate is reset on catch so a later intersection can retry. Back-nav users (sentinel pre-in-view, observer skipped) can't recover from a transient failure — accepted UX.</p>
+      </section>
+
+      <!-- 13: Free trim -->
+      <section>
+        <h2>✂️ Free Trim — Three Unused Fields</h2>
+        <p class="small" style="text-align:left;">Separate from PAGE_LITE: three verified-unused fields removed from <code>ProductCardProductFragment</code>. Hits every page using it — PCP, search, etc. — not just the homepage. No PAGE_LITE wiring needed for those routes.</p>
+        <pre><code class="language-graphql">// Removed — verified unused across all callsites
+variants {
+  components {
+    endUse
+    primaryMaterial
+    lifestyle
+  }
+}</code></pre>
+      </section>
+
+      <!-- 14: Results -->
+      <section>
+        <h2>📊 Results</h2>
+        <div class="stat-grid">
+          <div class="stat">
+            <div class="number">3.4 MB → 758 KB</div>
+            <div class="label">SSR HTML</div>
+          </div>
+          <div class="stat">
+            <div class="number">1.88 MB → 10.7 KB</div>
+            <div class="label">Direct GraphQL PAGE_LITE payload (175× smaller, local)</div>
+          </div>
+        </div>
+        <table class="breakdown">
+          <tr><th>Lighthouse (desktop, median of 3)</th><th>main</th><th>branch</th><th>Δ</th></tr>
+          <tr><td>Score</td><td class="num">57</td><td class="num">66</td><td class="num">+9</td></tr>
+          <tr><td>FCP</td><td class="num">493 ms</td><td class="num">284 ms</td><td class="num">−42%</td></tr>
+          <tr><td>LCP</td><td class="num">2470 ms</td><td class="num">2083 ms</td><td class="num">−16%</td></tr>
+          <tr><td>TBT</td><td class="num">882 ms</td><td class="num">798 ms</td><td class="num">−10%</td></tr>
+          <tr><td>Speed Index</td><td class="num">1814 ms</td><td class="num">1445 ms</td><td class="num">−20%</td></tr>
+          <tr><td>CLS</td><td class="num">0.004</td><td class="num">0.004</td><td class="num">unchanged</td></tr>
+        </table>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Production PAGE_LITE will land in the 80–150 KB range (server overhead). RUM INP on preview vs prod is the verification gate.</p>
+      </section>
+
+      <!-- 15: Trade-offs + follow-ups -->
+      <section>
+        <h2>⚖️ Trade-offs &amp; Next</h2>
+        <div class="vs">
+          <div>
+            <div class="col-label">Accepted trade-offs</div>
+            <ul style="font-size:0.55em;">
+              <li>Full payload still parsed eventually — deferral just moves it out of the FCP/TBT/INP windows.</li>
+              <li>Two round-trips on cold cache (PAGE_LITE + PAGE).</li>
+              <li>Lite detection is structural — destructuring <code>card.title</code> without checking lite-ness crashes.</li>
+              <li>Back-nav refetch failures: skeletons stick until reload.</li>
+            </ul>
+          </div>
+          <div>
+            <div class="col-label">Open follow-ups (separate PRs)</div>
+            <ul style="font-size:0.55em;">
+              <li><strong><code>Color.images</code> schema addition.</strong> Dedupe images per color → Product ships ~150 KB instead of 274 KB. Shrinks client refetch from 1.88 MB → ~150 KB.</li>
+              <li><strong>Edge-cache revisit</strong> for <code>/pages/homepage</code> — back on the table now that SSR HTML is 758 KB.</li>
+              <li><strong>Extend PAGE_LITE</strong> to <code>/pages/[handle]</code> and <code>/size-guide</code>. Near-clone of the GSSP + deferred-refetch wiring. ~1 day.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 16: Mental model + Q&A -->
+      <section>
+        <h2>🧭 Take Away</h2>
+        <ul>
+          <li>SSR/client split via normalized-cache identity works because Apollo cares about <code>{__typename, id}</code>, not query shape.</li>
+          <li>Lite fragments must propagate up: <code>ProductCard → CardSection → TabContainer → Page</code>. Any container that holds cards needs a lite variant.</li>
+          <li>Layered deferral: IntersectionObserver (scroll) → <code>requestIdleCallback</code> (idle) → <code>setTimeout</code> (fallback).</li>
+          <li>CLS protection needs skeleton and real card to occupy identical slot dimensions.</li>
+          <li>Memo dep arrays: when length is constant but shape changes, depend on the reference.</li>
+        </ul>
+        <p class="small" style="margin-top:24px;opacity:0.6;">
+          PR: <a href="https://github.com/bombas/bombas/pull/7516">bombas/bombas#7516</a> &middot;
+          Jira: <a href="https://bombas.atlassian.net/browse/GLAM-1101">GLAM-1101</a> &middot;
+          <a href="https://www.notion.so/bombas/Homepage-FCP-regression-investigation-recap-Apr-2026-34b7d936a607812f963acd88d35fbb9a">Notion recap</a>
+        </p>
+      </section>
+
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/plugin/highlight/highlight.js"></script>
+  <script>
+    Reveal.initialize({
+      hash: true,
+      slideNumber: true,
+      plugins: [RevealHighlight],
+      transition: 'slide',
+      width: 1280,
+      height: 720,
+    });
+  </script>
+</body>
+</html>
