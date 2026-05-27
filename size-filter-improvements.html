@@ -188,7 +188,7 @@ featuredColors twins share Product:X
       <!-- 7: Option A schema -->
       <section>
         <h2>🅰️ Option A — Arg on Product.colors</h2>
-        <p class="small" style="text-align:left;">Schema explicitly signals the field is context-dependent (matches GitHub <code>Repository.issues(states:)</code>, Shopify <code>Product.variants(query:)</code>). PDP keeps the full set by passing no arg.</p>
+        <p class="small" style="text-align:left;">Schema explicitly signals the field is context-dependent. PDP keeps the full set by passing no arg.</p>
         <div class="vs">
           <div>
             <div class="col-label">Schema delta</div>
@@ -244,7 +244,40 @@ Profile mobile Safari heap to confirm.</code></pre>
         <p class="small" style="opacity:0.6;margin-top:10px;">Fragment plumbing: every op composing <code>...ProductCardProductFragment</code> must declare <code>$matchingFilters</code> or silently get full set. Known site beyond CollectionPage: <code>CardSection.gql.ts:30</code>.</p>
       </section>
 
-      <!-- 9: Option B -->
+      <!-- 9: Option A pros/cons -->
+      <section>
+        <h2>🅰️ Option A — Pros &amp; Cons</h2>
+        <div class="vs">
+          <div>
+            <div class="col-label">Pros</div>
+            <pre><code class="language-text">+ Schema signals context-dependence
++ Forward-compatible. Same arg
+  pattern extends to
+  Product.variants, Product.sizes.
++ Multi-criterion filtering free
+  (add keys to FilterInput).
++ Product.colors stays the field
+  every consumer already queries.</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Cons</div>
+            <pre><code class="language-text">- Touches the canonical Product
+  type. Schema-level change.
+- Cache-slot proliferation: each
+  distinct matchingFilters value
+  gets its own storeFieldName slot
+  on Product:X. Ceiling ~10 per
+  Product; mitigate with cache.evict
+  on filter-toggle nav.
+- Fragment plumbing: every op
+  composing the fragment must
+  thread $matchingFilters or
+  silently get full set.</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10: Option B -->
       <section>
         <h2>🅱️ Option B — Per-Card availableColorIds</h2>
         <p class="small" style="text-align:left;">Leave <code>Product.colors</code> untouched. Compute qualifying ids per card in <code>productGrid.ts</code>; FE filters the swatch render against the list.</p>
@@ -285,10 +318,42 @@ const selectedColor =
         <p class="tiny" style="opacity:0.6;margin-top:10px;"><code>ProductCard</code> is not normalized (no <code>id</code>) — each card embeds its own list. Twins each carry their own. <code>Product:X.colors</code> is never mutated.</p>
       </section>
 
-      <!-- 10: Option C -->
+      <!-- 11: Option B pros/cons -->
+      <section>
+        <h2>🅱️ Option B — Pros &amp; Cons</h2>
+        <div class="vs">
+          <div>
+            <div class="col-label">Pros</div>
+            <pre><code class="language-text">+ Minimal schema add (one scalar
+  list on ProductCard).
++ BE logic stays local to
+  productGrid.ts.
++ Each card carries its own
+  qualifying-id record. Per-card
+  debugging is easier.
++ Product:X.colors never mutated.
+  No cache normalization risk.</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Cons</div>
+            <pre><code class="language-text">- Parallel data shape. A future
+  component that forgets to filter
+  colors against availableColorIds
+  silently renders all colors.
+- Doesn't generalize. Per-variant
+  or per-size filtering needs a
+  new field per dimension.
+- Two views of colors in the same
+  payload: product.colors (full)
+  and availableColorIds (filtered).</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 12: Option C -->
       <section>
         <h2>🅲 Option C — Lead-Only, De-scoped</h2>
-        <p class="small" style="text-align:left;">Fix Bug 2 only. Defer Bug 1. ~10 LOC, one file, ~2–3 pts. Hide direction can't be satisfied — if product treats hide as non-negotiable, this option is out.</p>
+        <p class="small" style="text-align:left;">Fix Bug 2 only. Defer Bug 1. ~10 LOC, one file, ~2–3 pts. Hide direction can't be satisfied.</p>
         <pre><code class="language-ts">// productGrid.ts :557-581 — broaden the existing :574-576 trigger
 const parsedItems = items.filter((item) =&gt; {
   const result = variants.some(matchesAllActiveFilters);
@@ -299,10 +364,45 @@ const parsedItems = items.filter((item) =&gt; {
   }
   return result;
 });</code></pre>
-        <p class="small" style="opacity:0.6;margin-top:10px;">Clearing <code>badge</code> on lead correction prevents the claim transferring to a different color and incidentally cleans up the same latent issue on the existing color-filter path. Trade-offs (Bug 1 unresolved, badge impressions drop) are on the comparison slide.</p>
+        <p class="small" style="opacity:0.6;margin-top:10px;">Clearing <code>badge</code> on lead correction prevents the claim transferring to a different color and incidentally cleans up the same latent issue on the existing color-filter path.</p>
       </section>
 
-      <!-- 11: Comparison -->
+      <!-- 13: Option C pros/cons -->
+      <section>
+        <h2>🅲 Option C — Pros &amp; Cons</h2>
+        <div class="vs">
+          <div>
+            <div class="col-label">Pros</div>
+            <pre><code class="language-text">+ Smallest viable scope.
+  ~10 LOC, one file, ~2–3 pts.
++ No schema, no FE, no codegen,
+  no fragment plumbing.
++ Analytics ack de-fangs.
+  Nothing is hidden, so swatch
+  impressions and clicks
+  are unchanged.
++ Clean migration path. No
+  schema artifacts to unwind
+  when A or B ships later.</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Cons</div>
+            <pre><code class="language-text">- Bug 1 (OOS swatches) remains.
+  Filter-trust on the swatch row
+  is not restored.
+- Badge cleared on correction.
+  Visible reduction in badge
+  impressions. Worth a PM /
+  analytics check before merge.
+- Hide direction cannot be
+  satisfied. If product treats
+  hide as non-negotiable,
+  C is out.</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 14: Comparison -->
       <section>
         <h2>⚖️ Comparison</h2>
         <table class="breakdown">
@@ -320,39 +420,7 @@ const parsedItems = items.filter((item) =&gt; {
         <p class="tiny" style="opacity:0.6;margin-top:8px;">E2E (T4), analytics (T5), telemetry (T6) are option-invariant overhead. Dev-only: A 6 pts, B 4 pts, C 1 pt.</p>
       </section>
 
-      <!-- 12: Hide vs disable -->
-      <section>
-        <h2>🙈 Hide, Not Disable</h2>
-        <p class="small" style="text-align:left;">Scott reconsidered the disabled-swatch direction on GLAM-1144 (2026-05-26). Applies to A and B; C defers hide to a follow-up because Bug 1 is out of scope.</p>
-        <div class="vs">
-          <div>
-            <div class="col-label">Hide (chosen)</div>
-            <pre><code class="language-text">size=M active, Black has zero
-in-stock M variants:
-
-  Black is absent from the
-  rendered DOM.
-
-  Option A: absent from payload.
-  Option B: present in `colors`,
-  excluded by FE .filter().</code></pre>
-          </div>
-          <div>
-            <div class="col-label">Disabled-but-clickable (rejected)</div>
-            <pre><code class="language-text">Original Figma mock — swatch
-renders muted, click is a no-op
-or routes to OOS PDP state.
-
-Rejected by design. A11y trade-off
-accepted as a deliberate choice
-(hide → screen readers don't see
-non-actionable elements).</code></pre>
-          </div>
-        </div>
-        <p class="small" style="opacity:0.6;margin-top:10px;"><strong>Q5 BLOCKER:</strong> hide reduces <code>PRODUCT_CARD_COLOR_SWATCH_CLICK</code> impressions and clicks. Pre-deploy ack from Annabel (PM) + data owner gates merge for A/B.</p>
-      </section>
-
-      <!-- 13: Take away -->
+      <!-- 12: Take away -->
       <section>
         <h2>🧭 Pick One</h2>
         <div class="stat-grid three">
