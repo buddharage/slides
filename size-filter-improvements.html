@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Size Filter Logic Improvements — GLAM-1144</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/theme/black.css" id="theme" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/plugin/highlight/monokai.css" />
+  <style>
+    :root {
+      --r-heading-color: #58c4dc;
+      --r-link-color: #58c4dc;
+    }
+    .reveal h1, .reveal h2, .reveal h3 { text-transform: none; }
+    .reveal pre { width: 100%; font-size: 0.44em; }
+    .reveal pre code { max-height: 540px; padding: 16px; }
+    .reveal .small { font-size: 0.6em; }
+    .reveal .tiny { font-size: 0.5em; }
+    .reveal .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; text-align: center; margin-top: 24px; }
+    .reveal .stat-grid.three { grid-template-columns: 1fr 1fr 1fr; }
+    .reveal .stat-grid .stat { background: rgba(88,196,220,0.1); border-radius: 12px; padding: 18px; }
+    .reveal .stat-grid .stat .number { font-size: 1.5em; font-weight: bold; color: #58c4dc; }
+    .reveal .stat-grid .stat .label { font-size: 0.6em; opacity: 0.8; margin-top: 6px; }
+    .reveal .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .reveal .vs.three { grid-template-columns: 1fr 1fr 1fr; }
+    .reveal .vs .col-label { font-size: 0.55em; opacity: 0.6; margin-bottom: 4px; }
+    .reveal ul { text-align: left; }
+    .reveal li { margin-bottom: 0.4em; }
+    .reveal table.breakdown { width: 100%; font-size: 0.55em; border-collapse: collapse; margin-top: 14px; }
+    .reveal table.breakdown th { text-align: left; color: #58c4dc; border-bottom: 1px solid rgba(88,196,220,0.3); padding: 6px 12px; }
+    .reveal table.breakdown td { padding: 6px 12px; }
+    .reveal table.breakdown td.num, .reveal table.breakdown td:last-child { text-align: right; font-weight: bold; color: #58c4dc; }
+    .reveal table.breakdown tr:nth-child(even) { background: rgba(255,255,255,0.03); }
+    .reveal .flow { display: flex; justify-content: space-between; align-items: stretch; gap: 10px; margin-top: 16px; }
+    .reveal .flow .step { flex: 1; background: rgba(88,196,220,0.08); border: 1px solid rgba(88,196,220,0.25); border-radius: 10px; padding: 12px; font-size: 0.5em; }
+    .reveal .flow .step .t { color: #58c4dc; font-weight: bold; margin-bottom: 6px; font-size: 1.15em; }
+    .reveal .flow .arrow { display: flex; align-items: center; color: #58c4dc; font-size: 1.3em; }
+  </style>
+</head>
+<body>
+  <div class="reveal">
+    <div class="slides">
+
+      <!-- 1: Title -->
+      <section>
+        <h1>🧦 Size Filter<br/>Logic Improvements</h1>
+        <p style="opacity:0.7;">GLAM-1144 &middot; Bombas Platform + FE</p>
+        <p class="small" style="opacity:0.5;">Per-card color qualification — fix out-of-stock swatches and out-of-stock lead variants on size-filtered Product Collection Pages.</p>
+      </section>
+
+      <!-- 2: Two bugs -->
+      <section>
+        <h2>🐛 Two Bugs on Size-Filtered PCPs</h2>
+        <p class="small" style="text-align:left;">Both bugs harm trust in the filter — <code>Product.colors</code> returns the canonical color set; <code>productGrid.ts:557-581</code> filters which cards appear, but not which colors appear <em>within</em> each card.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">Bug 1 — OOS swatches surfacing</div>
+            <pre><code class="language-text">?size=M
+
+Card: "Friday Sandal"
+  Swatches: [Black] [Tan] [Navy] [Olive]
+                      ^^^
+                      Tan has zero in-stock
+                      M variants. Still shows
+                      as an active swatch.
+
+Click Tan → PDP lands on OOS state.</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Bug 2 — OOS lead variant</div>
+            <pre><code class="language-text">?size=M
+
+Card: "Friday Sandal"
+  Default color: Tan  ← featured / lead
+  But: Tan is OOS in M.
+
+  Lead variant the card shows
+  isn't actually buyable in
+  the filtered size.</code></pre>
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Catalog-wide impact: leaks on every size-filtered PCP, worsens as inventory variance grows.</p>
+      </section>
+
+      <!-- 3: Acceptance criteria -->
+      <section>
+        <h2>✅ Acceptance Criteria</h2>
+        <table class="breakdown">
+          <tr><th>#</th><th>Criterion</th><th>Notes</th></tr>
+          <tr><td>1</td><td><code>?size=M</code>, Black zero M variants → Black absent from DOM</td><td>Bug 1. N/A under Option C.</td></tr>
+          <tr><td>2</td><td><code>?size=M</code> → lead color always in-stock for M</td><td>Bug 2. Option C fixes via <code>:574-576</code> broadening.</td></tr>
+          <tr><td>3</td><td><code>?size=M,L</code> → union semantics (in-stock in M OR L)</td><td>Resolved Q1.</td></tr>
+          <tr><td>4</td><td>Color-only filter behavior unchanged; <code>isFilteredByColor</code> guard intact</td><td>Regression test with <code>?color=Black</code> golden output.</td></tr>
+          <tr><td>5</td><td>SSR first paint with <code>?size=M</code> does not flash an OOS color</td><td>Playwright initial-HTML check.</td></tr>
+          <tr><td>6</td><td>No regression on <code>CollectionPage</code> p95</td><td>1.10× baseline over 24h post-deploy.</td></tr>
+          <tr><td>7</td><td><code>featuredColors</code> twins render identical filtered swatch sets</td><td>Same product id, one request.</td></tr>
+        </table>
+      </section>
+
+      <!-- 4: Where the gap is -->
+      <section>
+        <h2>🔬 Where the Gap Is</h2>
+        <p class="small" style="text-align:left;">The existing filter loop keeps a card only if a variant matches all active filters — but it doesn't narrow the card's color array or correct its lead beyond the color-only path.</p>
+        <pre><code class="language-ts">// platform/.../productGrid.ts:557-581 — today
+const parsedItems = items.filter((item) =&gt; {
+  const variants = item.product?.variants ?? [];
+  const result = variants.some((variant) =&gt;
+    Object.entries(filtersByKey).every(([key, values]) =&gt;
+      values.includes(getVariantAttr(variant, key))
+    )
+  );
+
+  // Lead-correction fires on COLOR filter only:
+  if (result &amp;&amp; isFilteredByColor &amp;&amp; variant.color?.id) {
+    item.color = variant.color.id;     // :574-576
+  }
+  return result;
+});
+
+// item.product.colors is still the canonical set.
+// No per-card narrowing. No size-driven lead correction.</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:10px;">Three shapes on the table — schema arg, per-card field, or de-scoped lead-only. All sidestep Apollo cache normalization.</p>
+      </section>
+
+      <!-- 5: The naive fix that broke -->
+      <section>
+        <h2>💥 Why the Naive Fix Fails</h2>
+        <p class="small" style="text-align:left;">First instinct: filter <code>item.product.colors</code> server-side, one shallow copy per card. Looks correct in isolation. Silently wrong on the FE because Apollo's normalized cache collapses every <code>Product:X</code> into a single entity, regardless of how many filter contexts produced it.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">The rejected backend change</div>
+            <pre><code class="language-ts">// productGrid.ts — the naive fix
+items.filter((item) =&gt; {
+  if (!variants.some(matchesAllActiveFilters)) return false;
+  // Narrow colors on a shallow copy:
+  item.product = {
+    ...item.product,
+    colors: item.product.colors.filter((c) =&gt;
+      variants.some((v) =&gt;
+        v.color?.id === c.id &amp;&amp; checkFilter(v),
+      ),
+    ),
+  };
+  return true;
+});</code></pre>
+          </div>
+          <div>
+            <div class="col-label">What Apollo does with it</div>
+            <pre><code class="language-text">Apollo normalizes by __typename + id.
+No field policy on `colors` →
+last write wins.
+
+?size=M   cache: Product:X.colors ← [Black, Navy]
+?size=L   cache: Product:X.colors ← [Black, Tan]
+                                    (overwrites M)
+Back → M  cache hit, no write
+          render reads [Black, Tan]   WRONG
+
+featuredColors twins share Product:X
+→ every twin reads the same stale slot.</code></pre>
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Apollo normalizes on purpose: one entity per id keeps mutations consistent across queries. The fix has to live <em>outside</em> the normalized entity. That's what Options A, B, and C all do.</p>
+      </section>
+
+      <!-- 6: Three options -->
+      <section>
+        <h2>🛠️ Three Shapes</h2>
+        <p class="small" style="text-align:left;">All three resolve the cache normalization risk. <strong>A</strong> and <strong>B</strong> fix both bugs. <strong>C</strong> consciously de-scopes Bug 1 to ship Bug 2 faster.</p>
+        <div class="flow">
+          <div class="step">
+            <div class="t">Option A</div>
+            <strong>Arg on <code>Product.colors</code>.</strong> Adds <code>matchingFilters: FilterInput</code>; resolver narrows. PDP stays full set by passing no arg.
+          </div>
+          <div class="step">
+            <div class="t">Option B</div>
+            <strong>Per-card <code>availableColorIds</code>.</strong> Additive field on <code>ProductCard</code>. FE filters swatches against it.
+          </div>
+          <div class="step">
+            <div class="t">Option C</div>
+            <strong>Lead-only correction.</strong> Broaden <code>:574-576</code> to all qualifying filters; clear badge. Bug 1 deferred.
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:12px;">A and B carry hide direction (Scott). C cannot satisfy hide — defers to follow-up.</p>
+      </section>
+
+      <!-- 7: Option A schema -->
+      <section>
+        <h2>🅰️ Option A — Arg on Product.colors</h2>
+        <p class="small" style="text-align:left;">Schema explicitly signals the field is context-dependent (matches GitHub <code>Repository.issues(states:)</code>, Shopify <code>Product.variants(query:)</code>). PDP keeps the full set by passing no arg.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">Schema delta</div>
+            <pre><code class="language-graphql">input FilterInput {
+  size:  [String!]
+  color: [String!]
+  # extend as taxonomy grows
+}
+
+type Product {
+  colors(
+    matchingFilters: FilterInput
+  ): [Color!]!
+}</code></pre>
+          </div>
+          <div>
+            <div class="col-label">FE — COLLECTION_PAGE</div>
+            <pre><code class="language-graphql">query COLLECTION_PAGE(
+  $matchingFilters: FilterInput
+  # ...
+) {
+  ...
+}
+
+fragment ProductCardProductFragment on Product {
+  colors(matchingFilters: $matchingFilters) {
+    id
+    name
+  }
+}</code></pre>
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Unset / <code>null</code> / <code>{}</code> → full set. Empty array per key → no constraint. Non-empty → filters to colors with at least one in-stock variant matching all keys.</p>
+      </section>
+
+      <!-- 8: Option A cache behavior -->
+      <section>
+        <h2>🅰️ Option A — Cache Per Filter Slot</h2>
+        <p class="small" style="text-align:left;">Each distinct <code>matchingFilters</code> value gets its own <code>storeFieldName</code> slot (Apollo's per-args cache bucket within an entity) on <code>Product:X</code>. PDP and PCP never collide because their args differ.</p>
+        <pre><code class="language-text">Product:X
+  ├─ colors({})                          ← PDP / no-arg consumers
+  ├─ colors({matchingFilters:{size:[M]}}) ← PCP at ?size=M
+  ├─ colors({matchingFilters:{size:[L]}}) ← PCP at ?size=L
+  └─ colors({matchingFilters:{size:[M,L]}}) ← multi-size union
+
+Twins (featuredColors) share the same slot per filter.
+Swatch lists render identically across twins.
+Lead color still differs per card via ProductCard.color.
+
+Risk — slot proliferation. Ceiling ~10 per Product;
+mitigation: proactive cache.evict on filter-toggle nav.
+Profile mobile Safari heap to confirm.</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:10px;">Fragment plumbing: every op composing <code>...ProductCardProductFragment</code> must declare <code>$matchingFilters</code> or silently get full set. Known site beyond CollectionPage: <code>CardSection.gql.ts:30</code>.</p>
+      </section>
+
+      <!-- 9: Option B -->
+      <section>
+        <h2>🅱️ Option B — Per-Card availableColorIds</h2>
+        <p class="small" style="text-align:left;">Leave <code>Product.colors</code> untouched. Compute qualifying ids per card in <code>productGrid.ts</code>; FE filters the swatch render against the list.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">Schema + BE</div>
+            <pre><code class="language-graphql">type ProductCard {
+  product: Product
+  color: String
+  badge: String
+  availableColorIds: [ID!]!   # NEW
+}</code></pre>
+            <pre><code class="language-ts">// productGrid.ts near :557-581
+const qualifyingIds = product.colors
+  .filter((c) =&gt;
+    variants.some((v) =&gt;
+      v.color?.id === c.id &amp;&amp; checkFilter(v)
+    )
+  )
+  .map((c) =&gt; c.id);
+return { ...card, availableColorIds: qualifyingIds };</code></pre>
+          </div>
+          <div>
+            <div class="col-label">FE — required lead fallback</div>
+            <pre><code class="language-ts">// ProductCard.tsx:230-252
+{colors
+  .filter((c) =&gt; availableColorIds.includes(c.id))
+  .map(renderSwatch)}</code></pre>
+            <pre><code class="language-ts">// ProductCardWithQuickAdd.tsx:119-121
+// Without this, AC #2 fails when default is OOS.
+const selectedColor =
+  (availableColorIds.includes(defaultColor.id)
+    ? defaultColor
+    : colors.find((c) =&gt; availableColorIds.includes(c.id)))
+  ?? colors[0];</code></pre>
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;"><code>ProductCard</code> is not normalized (no <code>id</code>) — each card embeds its own list. Twins each carry their own. <code>Product:X.colors</code> is never mutated.</p>
+      </section>
+
+      <!-- 10: Option C -->
+      <section>
+        <h2>🅲 Option C — Lead-Only, De-scoped</h2>
+        <p class="small" style="text-align:left;">Fix Bug 2 only. Defer Bug 1. ~10 LOC, one file, ~2–3 pts. Hide direction can't be satisfied — if product treats hide as non-negotiable, this option is out.</p>
+        <pre><code class="language-ts">// productGrid.ts :557-581 — broaden the existing :574-576 trigger
+const parsedItems = items.filter((item) =&gt; {
+  const result = variants.some(matchesAllActiveFilters);
+  if (result &amp;&amp; variant.color?.id) {
+    item.color = variant.color.id;
+    item.badge = null;   // badge is paired with featured color
+                         // in Contentful — pairing breaks here
+  }
+  return result;
+});</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:10px;">Clearing <code>badge</code> on lead correction prevents the claim transferring to a different color and incidentally cleans up the same latent issue on the existing color-filter path. Trade-offs (Bug 1 unresolved, badge impressions drop) are on the comparison slide.</p>
+      </section>
+
+      <!-- 11: Comparison -->
+      <section>
+        <h2>⚖️ Comparison</h2>
+        <table class="breakdown">
+          <tr><th>Dimension</th><th>A — arg</th><th>B — field</th><th>C — lead-only</th></tr>
+          <tr><td>Schema add</td><td>arg on <code>Product.colors</code></td><td>new field on <code>ProductCard</code></td><td>none</td></tr>
+          <tr><td>BE locus</td><td><code>Product.colors</code> resolver</td><td><code>productGrid.ts</code></td><td><code>productGrid.ts</code></td></tr>
+          <tr><td>FE delta</td><td>thread <code>$matchingFilters</code></td><td><code>.filter()</code> + lead fallback</td><td>none</td></tr>
+          <tr><td>Generalizes to variants/sizes</td><td>yes</td><td>no (new field per dim)</td><td>no</td></tr>
+          <tr><td>Multi-criterion</td><td>already supported</td><td>resolver-side combine</td><td>already supported</td></tr>
+          <tr><td>Fixes Bug 1 (OOS swatches)</td><td>yes</td><td>yes</td><td><strong>no</strong></td></tr>
+          <tr><td>Fixes Bug 2 (OOS lead)</td><td>yes</td><td>yes</td><td>yes</td></tr>
+          <tr><td>Effort (all-in)</td><td>~10 pts</td><td>~8 pts</td><td>~2–3 pts</td></tr>
+          <tr><td>Sprint estimate (1 eng)</td><td>1 sprint</td><td>1 sprint, often &lt;2 weeks</td><td>2–4 days</td></tr>
+        </table>
+        <p class="tiny" style="opacity:0.6;margin-top:8px;">E2E (T4), analytics (T5), telemetry (T6) are option-invariant overhead. Dev-only: A 6 pts, B 4 pts, C 1 pt.</p>
+      </section>
+
+      <!-- 12: Hide vs disable -->
+      <section>
+        <h2>🙈 Hide, Not Disable</h2>
+        <p class="small" style="text-align:left;">Scott reconsidered the disabled-swatch direction on GLAM-1144 (2026-05-26). Applies to A and B; C defers hide to a follow-up because Bug 1 is out of scope.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">Hide (chosen)</div>
+            <pre><code class="language-text">size=M active, Black has zero
+in-stock M variants:
+
+  Black is absent from the
+  rendered DOM.
+
+  Option A: absent from payload.
+  Option B: present in `colors`,
+  excluded by FE .filter().</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Disabled-but-clickable (rejected)</div>
+            <pre><code class="language-text">Original Figma mock — swatch
+renders muted, click is a no-op
+or routes to OOS PDP state.
+
+Rejected by design. A11y trade-off
+accepted as a deliberate choice
+(hide → screen readers don't see
+non-actionable elements).</code></pre>
+          </div>
+        </div>
+        <p class="small" style="opacity:0.6;margin-top:10px;"><strong>Q5 BLOCKER:</strong> hide reduces <code>PRODUCT_CARD_COLOR_SWATCH_CLICK</code> impressions and clicks. Pre-deploy ack from Annabel (PM) + data owner gates merge for A/B.</p>
+      </section>
+
+      <!-- 13: Take away -->
+      <section>
+        <h2>🧭 Pick One</h2>
+        <div class="stat-grid three">
+          <div class="stat">
+            <div class="number">A</div>
+            <div class="label"><strong>Arg on <code>Product.colors</code>.</strong><br/>Generalizes to other filters. ~10 pts.</div>
+          </div>
+          <div class="stat">
+            <div class="number">B</div>
+            <div class="label"><strong>Per-card <code>availableColorIds</code>.</strong><br/>Minimal schema surface. ~8 pts.</div>
+          </div>
+          <div class="stat">
+            <div class="number">C</div>
+            <div class="label"><strong>Lead-only correction.</strong><br/>Fastest. ~2–3 pts. Defers Bug 1.</div>
+          </div>
+        </div>
+        <p class="small" style="text-align:center;margin-top:24px;">If hide is non-negotiable → <strong>A or B</strong>.<br/>If speed wins and Bug 1 can wait → <strong>C</strong>.</p>
+        <p class="tiny" style="margin-top:20px;opacity:0.6;text-align:center;">
+          Jira: <a href="https://bombas.atlassian.net/browse/GLAM-1144">GLAM-1144</a> &middot;
+          <a href="https://www.notion.so/36c7d936a60781d294cbc9dbaf4215af">Inception doc</a> &middot;
+          <a href="https://www.notion.so/2a97d936a60780ccbde6c5189176d35a">PRD</a>
+        </p>
+      </section>
+
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/plugin/highlight/highlight.js"></script>
+  <script>
+    Reveal.initialize({
+      hash: true,
+      slideNumber: true,
+      plugins: [RevealHighlight],
+      transition: 'slide',
+      width: 1280,
+      height: 720,
+    });
+  </script>
+</body>
+</html>

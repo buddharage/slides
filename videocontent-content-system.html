@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>videoContent in Content System modules</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/theme/black.css" id="theme" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/plugin/highlight/monokai.css" />
+  <style>
+    :root {
+      --r-heading-color: #58c4dc;
+      --r-link-color: #58c4dc;
+    }
+    .reveal h1, .reveal h2, .reveal h3 { text-transform: none; }
+    .reveal pre { width: 100%; font-size: 0.44em; }
+    .reveal pre code { max-height: 540px; padding: 16px; }
+    .reveal .small { font-size: 0.6em; }
+    .reveal .tiny { font-size: 0.5em; }
+    .reveal .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; text-align: center; margin-top: 24px; }
+    .reveal .stat-grid.three { grid-template-columns: 1fr 1fr 1fr; }
+    .reveal .stat-grid .stat { background: rgba(88,196,220,0.1); border-radius: 12px; padding: 18px; }
+    .reveal .stat-grid .stat .number { font-size: 1.7em; font-weight: bold; color: #58c4dc; }
+    .reveal .stat-grid .stat .label { font-size: 0.6em; opacity: 0.8; margin-top: 6px; }
+    .reveal .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .reveal .vs .col-label { font-size: 0.55em; opacity: 0.6; margin-bottom: 4px; }
+    .reveal ul { text-align: left; }
+    .reveal li { margin-bottom: 0.4em; }
+    .reveal table.breakdown { width: 100%; font-size: 0.55em; border-collapse: collapse; margin-top: 14px; }
+    .reveal table.breakdown th { text-align: left; color: #58c4dc; border-bottom: 1px solid rgba(88,196,220,0.3); padding: 6px 12px; }
+    .reveal table.breakdown td { padding: 6px 12px; }
+    .reveal table.breakdown td.num, .reveal table.breakdown td:last-child { text-align: right; font-weight: bold; color: #58c4dc; }
+    .reveal table.breakdown tr:nth-child(even) { background: rgba(255,255,255,0.03); }
+    .reveal .flow { display: flex; justify-content: space-between; align-items: stretch; gap: 10px; margin-top: 16px; }
+    .reveal .flow .step { flex: 1; background: rgba(88,196,220,0.08); border: 1px solid rgba(88,196,220,0.25); border-radius: 10px; padding: 12px; font-size: 0.5em; }
+    .reveal .flow .step .t { color: #58c4dc; font-weight: bold; margin-bottom: 6px; font-size: 1.15em; }
+    .reveal .flow .arrow { display: flex; align-items: center; color: #58c4dc; font-size: 1.3em; }
+  </style>
+</head>
+<body>
+  <div class="reveal">
+    <div class="slides">
+
+      <!-- 1: Title -->
+      <section>
+        <h1>🎬 videoContent<br/>in Content System</h1>
+        <p style="opacity:0.7;">GLAM-1108 &middot; Bombas Frontend + Platform</p>
+        <p class="small" style="opacity:0.5;">Ship Cloudinary video through ContentCard / CardSection — replace HP GIFs, autoplay loop, lazy-load, SSR-safe.</p>
+      </section>
+
+      <!-- 2: Why now -->
+      <section>
+        <h2>📈 Why Now</h2>
+        <p class="small" style="text-align:left;">Brand and Creative want video in HP hero + Sport PDP/PCP placements to replace GIFs and align with e-commerce table stakes. A prior HP video test drove the lift below. No Cloudinary video pipeline and zero <code>&lt;video&gt;</code> elements in prod today.</p>
+        <div class="stat-grid three">
+          <div class="stat">
+            <div class="number">+6.7%</div>
+            <div class="label">HP hero CTA click lift (prior test)</div>
+          </div>
+          <div class="stat">
+            <div class="number">$1.4M / $3.7M / $7.7M</div>
+            <div class="label">Modeled annual revenue (low / mid / high)</div>
+          </div>
+          <div class="stat">
+            <div class="number">~$5–6K/yr</div>
+            <div class="label">Bandwidth cost for single HP placement</div>
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:18px;">Eng target: capability ready by <strong>July 2026</strong> for Creative's first HP video A/B test.</p>
+      </section>
+
+      <!-- 3: Current vs target -->
+      <section>
+        <h2>🎥 Today vs. Target</h2>
+        <div class="vs">
+          <div>
+            <div class="col-label">Today — VideoPlayer (Vimeo iframe)</div>
+            <pre><code class="language-tsx">type Props = { vimeoId: string };
+
+const VideoPlayer = ({ vimeoId }: Props) =&gt; (
+  &lt;iframe
+    src={`https://player.vimeo.com/video/${vimeoId}`}
+    allow="autoplay; fullscreen"
+    frameBorder="0"
+  /&gt;
+);</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Target — videoContent (new)</div>
+            <pre><code class="language-tsx">type Props = {
+  asset: AssetWithDimensions;
+  mobileAsset?: AssetWithDimensions;
+  ariaLabel: string;
+};
+
+&lt;video
+  muted playsinline loop
+  preload="none"
+  poster={posterUrl}
+  aria-label={ariaLabel}
+/&gt;</code></pre>
+          </div>
+        </div>
+        <p class="small" style="opacity:0.6;margin-top:12px;">Lazy <code>&lt;source&gt;</code> via IntersectionObserver, <code>prefers-reduced-motion</code> poster fallback, play/pause control, and autoplay-blocked recovery layer on top. No reusable state with <code>VideoPlayer</code> — new component, unification later.</p>
+      </section>
+
+      <!-- 4: Architecture -->
+      <section>
+        <h2>🧱 Five Layers</h2>
+        <p class="small" style="text-align:left;">Editor drops an MP4 into the existing <code>desktopImage</code> / <code>tabletImage</code> / <code>mobileImage</code> slot. FE branches on <code>file.contentType</code>.</p>
+        <table class="breakdown">
+          <tr><th style="width:140px;">Layer</th><th>Change</th></tr>
+          <tr><td><strong>1. Schema</strong></td><td><code>AssetFile.details</code> → union (image + video variants)</td></tr>
+          <tr><td><strong>2. Fragment</strong></td><td>Add <code>file.contentType</code> to <code>AssetWithDimensionsFragment</code>; null-guard 8 consumers</td></tr>
+          <tr><td><strong>3. Helper</strong></td><td>Extend <code>util/cloudinary.js</code> with <code>videoUrl()</code> — <code>f_auto</code> + <code>q_auto</code></td></tr>
+          <tr><td><strong>4. Component</strong></td><td>New <code>VideoContent</code> — SSR-safe, lazy <code>&lt;source&gt;</code>, autoplay fallback</td></tr>
+          <tr><td><strong>5. Wiring</strong></td><td>Branch on <code>contentType</code> in <code>Card/Content.tsx</code> and <code>CardSection.tsx</code></td></tr>
+        </table>
+      </section>
+
+      <!-- 5: Schema delta -->
+      <section>
+        <h2>📐 Schema Delta — AssetFile.details</h2>
+        <p class="small" style="text-align:left;">Today: <code>details: AssetFileDetailsImage!</code> regardless of MIME. The shared resolver returns this type for video too — already factually wrong. The TS interface hedges with a union; the schema doesn't.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">Before — asset.ts:51</div>
+            <pre><code class="language-graphql">type AssetFile {
+  url: String!
+  fileName: String!
+  contentType: String!
+  details: AssetFileDetailsImage!
+}
+
+type AssetFileDetailsImage {
+  size: Int!
+  image: AssetImageDetails!
+}</code></pre>
+          </div>
+          <div>
+            <div class="col-label">After — proposed</div>
+            <pre><code class="language-graphql">type AssetFile {
+  url: String!
+  fileName: String!
+  contentType: String!
+  details: AssetFileDetails!
+}
+
+union AssetFileDetails =
+    AssetFileDetailsImage
+  | AssetFileDetailsVideo
+
+type AssetFileDetailsVideo {
+  size: Int!
+}</code></pre>
+          </div>
+        </div>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Resolver switches on <code>contentType.startsWith('video/')</code> to pick the variant. Per Contentful's <code>AssetDetails</code> type: <code>size</code> is shared; <code>image.{width,height}</code> is image-only; no <code>duration</code>.</p>
+      </section>
+
+      <!-- 6: Fix the schema or branch in the FE? -->
+      <section>
+        <h2>⚖️ Fix the Schema, or Skip It?</h2>
+        <p class="small" style="text-align:left;">The schema today promises every asset returns image-shaped <code>details</code>. That's a lie the moment video lands. Two ways to handle it — we picked the fix and kept the skip as a documented fallback.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">Fix it — split <code>details</code> into image/video union <strong>(chosen)</strong></div>
+            <pre><code class="language-text">+ Schema matches reality
++ Image callers see the same shape
+
+- 8 files read details.image.{w,h}
+  as non-null today. Once the
+  type loosens to number | null,
+  each needs a scalar guard.
+
+- Once consumers select the union,
+  narrowing back breaks every
+  selection. One-way door.</code></pre>
+          </div>
+          <div>
+            <div class="col-label">Skip it — FE branches on <code>contentType</code></div>
+            <pre><code class="language-text">+ Zero schema change
++ Zero consumer null-guards
++ Fully reversible — stop
+  selecting contentType and
+  the change unwinds itself
+
+- Schema stays factually wrong
+- FE must remember to skip
+  details for video forever
+- Future engineers inherit
+  the inconsistency</code></pre>
+          </div>
+        </div>
+        <p class="small" style="opacity:0.6;margin-top:12px;">Fallback trigger: if the 8-consumer null-guard scope blows up or the one-way migration risk becomes a blocker, drop back to "skip it" and treat schema cleanup as a follow-up.</p>
+      </section>
+
+      <!-- 7: Cloudinary helper -->
+      <section>
+        <h2>🛠️ Extend util/cloudinary.js</h2>
+        <p class="small" style="text-align:left;">One SDK init, one module. <code>resource_type: 'video'</code> + <code>type: 'fetch'</code> so Cloudinary transcodes the Contentful-hosted source — no separate upload pipeline.</p>
+        <pre><code class="language-js">// src/util/cloudinary.js — add videoUrl()
+export const videoUrl = (url, {
+  width,
+  format = 'auto',   // f_auto — codec per browser
+  quality = 'auto',  // q_auto — bytes vs perceived quality
+  poster = false,    // poster: true → .jpg via so_auto (auto frame)
+} = {}) =&gt;
+  client.url(url, {
+    resource_type: 'video',
+    type: 'fetch',
+    transformation: [
+      { width, fetch_format: format, quality },
+      ...(poster ? [{ start_offset: 'auto', format: 'jpg' }] : []),
+    ],
+  });</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:10px;">Cloudinary's account CSM (Customer Success Manager, Apr 2026 email) endorsed <code>f_auto</code> + <code>q_auto</code> — Cloudinary picks HEVC-MP4 for Safari, VP9-WebM or AV1-MP4 elsewhere.</p>
+      </section>
+
+      <!-- 8: SSR markup -->
+      <section>
+        <h2>🪞 SSR Markup — No Source Yet</h2>
+        <p class="small" style="text-align:left;">Server emits <code>&lt;video&gt;</code> with poster but <strong>no</strong> <code>&lt;source&gt;</code>. The asset doesn't fetch on first paint. <code>&lt;source&gt;</code> attaches strictly post-hydration via IntersectionObserver.</p>
+        <pre><code class="language-tsx">// VideoContent.tsx — SSR output
+&lt;video
+  muted
+  playsinline             // iOS Safari inline-autoplay prerequisite
+  loop
+  preload="none"          // NOT "metadata" — Safari fetches as soon
+                          // as a &lt;source&gt; exists, defeating lazy
+  poster={posterUrl}
+  aria-label={asset.description ?? entryTitle}
+/&gt;
+// No &lt;source&gt; on the server.
+// Attaching during render → React hydration warning.</code></pre>
+        <p class="small" style="opacity:0.6;margin-top:10px;">Hydration mismatch risk if <code>&lt;source&gt;</code> attaches during render — must happen in <code>useEffect</code> on mount + first intersection.</p>
+      </section>
+
+      <!-- 9: Lazy-load + preload bump -->
+      <section>
+        <h2>👀 Lazy-Load on Intersection</h2>
+        <p class="small" style="text-align:left;"><strong>Reduced-motion</strong> is an OS accessibility preference (macOS/iOS, Windows, Android). Users with vestibular conditions or motion sensitivity enable it — autoplaying video is exactly what they opt out of. Check first; if set, never attach the source.</p>
+        <pre><code class="language-tsx">useEffect(() =&gt; {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;  // poster only (WCAG 2.3.3)
+
+  const io = new IntersectionObserver(([entry]) =&gt; {
+    const v = videoRef.current;
+    if (!v) return;
+    if (!entry.isIntersecting) return v.pause();
+
+    v.preload = 'metadata';                            // bump from "none"
+    if (!v.querySelector('source')) {
+      const s = document.createElement('source');
+      s.src = videoUrl(asset.file.url, { width });     // NO `type` attribute
+      v.appendChild(s);
+      v.load();
+    }
+    v.play().catch(handlePlayRejection);
+  }, { threshold: [0, 1] });
+
+  io.observe(videoRef.current);
+  return () =&gt; io.disconnect();
+}, [asset]);</code></pre>
+      </section>
+
+      <!-- 10: The two error names -->
+      <section>
+        <h2>🚦 Branching on err.name</h2>
+        <p class="small" style="text-align:left;">A naive <code>.catch(showPlayButton)</code> flickers the button on every fast scroll. <code>.play()</code> rejects for two opposite reasons — one needs user intent, the other is expected churn.</p>
+        <pre><code class="language-ts">// Inside the IntersectionObserver callback (slide 9):
+v.play().catch((err) =&gt; {
+  switch (err.name) {
+    case 'NotAllowedError':
+      // Blocked: iOS low-power, Chrome MEI, data-saver. Need user intent.
+      setShowPlayButton(true);
+      logAutoplayBlockedOnce(assetId);   // dedup via ref; do NOT retry
+      break;
+    case 'AbortError':
+      break;                             // expected — next IO cycle retries
+    default:
+      // Decoder / network. Revert to poster, surface button.
+      v.querySelectorAll('source').forEach((s) =&gt; s.remove());
+      setShowPlayButton(true);
+      window.DD_RUM?.addError(err, { location: 'VideoContent' });
+  }
+});</code></pre>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Same handler runs on the <code>&lt;video&gt;</code> <code>error</code> event. <code>logAutoplayBlockedOnce</code> is a ref-backed dedupe so one user → one RUM event, not one per intersection.</p>
+      </section>
+
+      <!-- 11: No type attribute -->
+      <section>
+        <h2>🧪 No type Attribute on Source</h2>
+        <p class="small" style="text-align:left;">Cloudinary blogs suggest <code>type="video/mp4"</code>. <strong>Don't.</strong> <code>f_auto</code> negotiates WebM / AV1 / HEVC per browser via <code>Accept</code> headers — Safari's strict <code>canPlayType</code> will silently no-load if the declared MIME doesn't match the actual container.</p>
+        <div class="vs">
+          <div>
+            <div class="col-label">❌ Breaks f_auto codec negotiation</div>
+            <pre><code class="language-html">&lt;source
+  src="...f_auto..."
+  type="video/mp4"
+/&gt;
+&lt;!-- Safari refuses to load if
+     Cloudinary served HEVC under
+     a different container --&gt;</code></pre>
+          </div>
+          <div>
+            <div class="col-label">✅ Let Cloudinary negotiate</div>
+            <pre><code class="language-html">&lt;source src="...f_auto..." /&gt;
+
+&lt;!-- Only set type if we pin
+     format back to .webm via
+     narrow UA fallback (one-time
+     exception to no-UA-sniff rule) --&gt;</code></pre>
+          </div>
+        </div>
+        <p class="small" style="opacity:0.6;margin-top:10px;">Phase B QA measures delivered bytes per browser. If one regresses, pin <code>format</code> to <code>.webm</code> for that path.</p>
+      </section>
+
+      <!-- 12: 8 unsafe consumers -->
+      <section>
+        <h2>🛡️ The Eight Null-Guards</h2>
+        <p class="small" style="text-align:left;">Today <code>width: Int!</code> / <code>height: Int!</code> are non-null in the schema. When the union widens, image-branch scalars become <code>number | null</code>. Eight files read <code>details.image.{width,height}</code> without scalar-level guards.</p>
+        <table class="breakdown">
+          <tr><th>File</th><th>Lines</th><th>Guarded today?</th></tr>
+          <tr><td><code>HeaderSection.tsx</code></td><td class="num">142–188</td><td>scalar</td></tr>
+          <tr><td><code>ImageSection.tsx</code></td><td class="num">135–182</td><td>scalar</td></tr>
+          <tr><td><code>CardSection.tsx</code></td><td class="num">628–685</td><td>object only</td></tr>
+          <tr><td><code>Card/Content/Content.tsx</code></td><td class="num">568–571</td><td>scalar</td></tr>
+          <tr><td><code>HeaderBlock.pim/HeaderBlock.js</code></td><td class="num">61–66</td><td>object only</td></tr>
+          <tr><td><code>ImageCard/ImageCard.pim.js</code></td><td class="num">30–31</td><td>object only</td></tr>
+          <tr><td><code>NavDrawer.utils.js</code></td><td class="num">118–119</td><td>scalar</td></tr>
+          <tr><td><code>NavFlyout.utils.js</code></td><td class="num">108–109</td><td>scalar</td></tr>
+        </table>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Object-level guards don't cover the scalar widening. CardSection + pim files specifically need scalar fallbacks. PIM (Product Information Management) is a frozen render path — guards there are TS-only.</p>
+      </section>
+
+      <!-- 13: Rollout phases -->
+      <section>
+        <h2>🚀 Rollout — Three Phases</h2>
+        <table class="breakdown">
+          <tr><th>Phase</th><th>Scope</th><th>Done = </th></tr>
+          <tr>
+            <td><strong>A</strong> Platform</td>
+            <td>Schema union, fragment <code>contentType</code>, 8 consumer null-guards</td>
+            <td>Preprod returns <code>contentType</code>; video test Asset resolves as <code>AssetFileDetailsVideo</code> via fixture query</td>
+          </tr>
+          <tr>
+            <td><strong>B</strong> Frontend</td>
+            <td><code>VideoContent</code> + <code>videoUrl</code> helper + Storybook</td>
+            <td>Reduced-motion, NotAllowed, Abort paths covered; per-browser bytes within targets</td>
+          </tr>
+          <tr>
+            <td><strong>C</strong> Wire-in</td>
+            <td>Branch <code>Card/Content.tsx</code> + <code>CardSection.tsx</code>; cost dashboard</td>
+            <td>One HP entry as video on Vercel preview; Cloudinary unit/month dashboard wired</td>
+          </tr>
+          <tr>
+            <td><strong>Launch</strong></td>
+            <td>Creative uploads HP asset to Contentful preview, verify, publish</td>
+            <td>No phased traffic split — A/B uses content layer</td>
+          </tr>
+        </table>
+        <p class="tiny" style="opacity:0.6;margin-top:10px;">Plus a Contentful migration ticket widening <code>cardSection</code>'s <code>linkMimetypeGroup</code> from <code>['image']</code> to <code>['image','video']</code> — sequenced after the FE fragment ships so editors can't publish video before the FE can render it.</p>
+      </section>
+
+      <!-- 14: Out of scope + links -->
+      <section>
+        <h2 style="display:flex;align-items:center;justify-content:center;gap:16px;">
+          <span>🧭 Take Away</span>
+        </h2>
+        <div class="vs">
+          <div>
+            <div class="col-label">Out of scope (v1)</div>
+            <ul style="font-size:0.55em;">
+              <li>Editor-configurable autoplay (revisit when Sport PDP is scoped).</li>
+              <li>PIM render path — frozen, deprecation tracked as GLAM-1146.</li>
+              <li>Phased traffic split / feature-flag soft launch — A/B via content layer.</li>
+              <li>Product card carousel video — ~2 sprints separately.</li>
+              <li>Adaptive streaming (HLS/DASH) — revisit at first &gt;30s placement.</li>
+              <li>Renaming <code>Image</code> → <code>Media</code> on Contentful — touches every entry.</li>
+              <li>Audio — breaks Safari/Chrome muted-autoplay path.</li>
+            </ul>
+          </div>
+          <div>
+            <div class="col-label">What to remember</div>
+            <ul style="font-size:0.55em;">
+              <li><code>preload="none"</code> until intersection — Safari fetches metadata as soon as a <code>&lt;source&gt;</code> exists.</li>
+              <li>No <code>type</code> attribute — <code>f_auto</code> negotiates the container per browser.</li>
+              <li>Branch on <code>err.name</code>: NotAllowed surfaces button, Abort is a no-op.</li>
+              <li>Phase A schema is a one-way door once video lands in production.</li>
+            </ul>
+          </div>
+        </div>
+        <p class="tiny" style="margin-top:20px;opacity:0.6;">
+          Jira: <a href="https://bombas.atlassian.net/browse/GLAM-1108">GLAM-1108</a> &middot;
+          <a href="https://www.notion.so/35f7d936a607815caab9f33fe94aca8f">Inception doc</a> &middot;
+          <a href="https://www.notion.so/1ec7d936a60781c4948fe4f409ff2d4b">PRD</a>
+        </p>
+      </section>
+
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/plugin/highlight/highlight.js"></script>
+  <script>
+    Reveal.initialize({
+      hash: true,
+      slideNumber: true,
+      plugins: [RevealHighlight],
+      transition: 'slide',
+      width: 1280,
+      height: 720,
+    });
+  </script>
+</body>
+</html>
