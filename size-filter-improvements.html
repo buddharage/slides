@@ -36,6 +36,10 @@
     .reveal .flow .step { flex: 1; background: rgba(88,196,220,0.08); border: 1px solid rgba(88,196,220,0.25); border-radius: 10px; padding: 12px; font-size: 0.5em; }
     .reveal .flow .step .t { color: #58c4dc; font-weight: bold; margin-bottom: 6px; font-size: 1.15em; }
     .reveal .flow .arrow { display: flex; align-items: center; color: #58c4dc; font-size: 1.3em; }
+    .reveal .proscons { list-style: none; padding-left: 0; font-size: 0.6em; text-align: left; margin-top: 8px; }
+    .reveal .proscons li { margin-bottom: 0.7em; line-height: 1.45; padding-left: 1.6em; position: relative; }
+    .reveal .proscons.pros li::before { content: "✓"; color: #58c4dc; font-weight: bold; position: absolute; left: 0; top: 0; }
+    .reveal .proscons.cons li::before { content: "✗"; color: #58c4dc; opacity: 0.55; font-weight: bold; position: absolute; left: 0; top: 0; }
   </style>
 </head>
 <body>
@@ -250,29 +254,20 @@ Profile mobile Safari heap to confirm.</code></pre>
         <div class="vs">
           <div>
             <div class="col-label">Pros</div>
-            <pre><code class="language-text">+ Schema signals context-dependence
-+ Forward-compatible. Same arg
-  pattern extends to
-  Product.variants, Product.sizes.
-+ Multi-criterion filtering free
-  (add keys to FilterInput).
-+ Product.colors stays the field
-  every consumer already queries.</code></pre>
+            <ul class="proscons pros">
+              <li>Schema is honest. A future reader sees the arg and knows <code>colors</code> can be context-dependent.</li>
+              <li>Pattern reuses cleanly. If we ever filter <code>variants</code> or <code>sizes</code> the same way, no new design.</li>
+              <li>Size + color at once just works. One request handles both, no extra resolver code.</li>
+              <li>Backward compatible. Pass no arg, get the full set. PDP and other callers unchanged.</li>
+            </ul>
           </div>
           <div>
             <div class="col-label">Cons</div>
-            <pre><code class="language-text">- Touches the canonical Product
-  type. Schema-level change.
-- Cache-slot proliferation: each
-  distinct matchingFilters value
-  gets its own storeFieldName slot
-  on Product:X. Ceiling ~10 per
-  Product; mitigate with cache.evict
-  on filter-toggle nav.
-- Fragment plumbing: every op
-  composing the fragment must
-  thread $matchingFilters or
-  silently get full set.</code></pre>
+            <ul class="proscons cons">
+              <li>Modifies the canonical <code>Product</code> type. Schema change ripples to every consumer.</li>
+              <li>Each filter combo creates its own Apollo cache slot. Memory grows with filter use; needs proactive eviction.</li>
+              <li>Every query using the fragment must thread the new variable. Easy to forget. Silent regression returns the full set.</li>
+            </ul>
           </div>
         </div>
       </section>
@@ -324,28 +319,20 @@ const selectedColor =
         <div class="vs">
           <div>
             <div class="col-label">Pros</div>
-            <pre><code class="language-text">+ Minimal schema add (one scalar
-  list on ProductCard).
-+ BE logic stays local to
-  productGrid.ts.
-+ Each card carries its own
-  qualifying-id record. Per-card
-  debugging is easier.
-+ Product:X.colors never mutated.
-  No cache normalization risk.</code></pre>
+            <ul class="proscons pros">
+              <li>One new field on <code>ProductCard</code>. <code>Product</code> itself stays untouched.</li>
+              <li>All BE logic stays in <code>productGrid.ts</code>. Smaller PR, easier review, easier rollback.</li>
+              <li>Each card carries its own list. Debug by inspecting one payload, not chasing Apollo cache slots.</li>
+              <li>No cache risk. <code>Product.colors</code> is never mutated, so PCP-to-PCP nav stays correct.</li>
+            </ul>
           </div>
           <div>
             <div class="col-label">Cons</div>
-            <pre><code class="language-text">- Parallel data shape. A future
-  component that forgets to filter
-  colors against availableColorIds
-  silently renders all colors.
-- Doesn't generalize. Per-variant
-  or per-size filtering needs a
-  new field per dimension.
-- Two views of colors in the same
-  payload: product.colors (full)
-  and availableColorIds (filtered).</code></pre>
+            <ul class="proscons cons">
+              <li>Two arrays in the payload (full <code>colors</code> + filtered ids). Future engineers must remember to intersect.</li>
+              <li>Narrow solution. Filtering variants or sizes later needs a new field for each dimension.</li>
+              <li>The "which colors are valid" answer lives outside <code>Product</code>. Conceptual mismatch with the rest of the schema.</li>
+            </ul>
           </div>
         </div>
       </section>
@@ -373,31 +360,20 @@ const parsedItems = items.filter((item) =&gt; {
         <div class="vs">
           <div>
             <div class="col-label">Pros</div>
-            <pre><code class="language-text">+ Smallest viable scope.
-  ~10 LOC, one file, ~2–3 pts.
-+ No schema, no FE, no codegen,
-  no fragment plumbing.
-+ Analytics ack de-fangs.
-  Nothing is hidden, so swatch
-  impressions and clicks
-  are unchanged.
-+ Clean migration path. No
-  schema artifacts to unwind
-  when A or B ships later.</code></pre>
+            <ul class="proscons pros">
+              <li>Ships in a day, not a sprint. ~10 LOC, one file, ~2–3 points.</li>
+              <li>Zero schema change, zero FE change, zero new fragments, zero codegen.</li>
+              <li>Analytics review is non-blocking. Nothing is hidden, so swatch impressions stay the same.</li>
+              <li>Easy to swap to A or B later. No schema artifacts to unwind first.</li>
+            </ul>
           </div>
           <div>
             <div class="col-label">Cons</div>
-            <pre><code class="language-text">- Bug 1 (OOS swatches) remains.
-  Filter-trust on the swatch row
-  is not restored.
-- Badge cleared on correction.
-  Visible reduction in badge
-  impressions. Worth a PM /
-  analytics check before merge.
-- Hide direction cannot be
-  satisfied. If product treats
-  hide as non-negotiable,
-  C is out.</code></pre>
+            <ul class="proscons cons">
+              <li>Bug 1 stays open. Out-of-stock swatches still render, still click through to an OOS PDP.</li>
+              <li>Badge disappears when the lead color is corrected. Cards lose the merchandising signal in that slot.</li>
+              <li>"Hide non-buyable swatches" design direction stays unmet. Has to be picked up in a follow-up.</li>
+            </ul>
           </div>
         </div>
       </section>
@@ -408,16 +384,14 @@ const parsedItems = items.filter((item) =&gt; {
         <table class="breakdown">
           <tr><th>Dimension</th><th>A — arg</th><th>B — field</th><th>C — lead-only</th></tr>
           <tr><td>Schema add</td><td>arg on <code>Product.colors</code></td><td>new field on <code>ProductCard</code></td><td>none</td></tr>
-          <tr><td>BE locus</td><td><code>Product.colors</code> resolver</td><td><code>productGrid.ts</code></td><td><code>productGrid.ts</code></td></tr>
+          <tr><td>Where BE change lives</td><td><code>Product.colors</code> resolver</td><td><code>productGrid.ts</code></td><td><code>productGrid.ts</code></td></tr>
           <tr><td>FE delta</td><td>thread <code>$matchingFilters</code></td><td><code>.filter()</code> + lead fallback</td><td>none</td></tr>
-          <tr><td>Generalizes to variants/sizes</td><td>yes</td><td>no (new field per dim)</td><td>no</td></tr>
-          <tr><td>Multi-criterion</td><td>already supported</td><td>resolver-side combine</td><td>already supported</td></tr>
+          <tr><td>Multiple filters at once</td><td>already supported</td><td>resolver-side combine</td><td>already supported</td></tr>
           <tr><td>Fixes Bug 1 (OOS swatches)</td><td>yes</td><td>yes</td><td><strong>no</strong></td></tr>
           <tr><td>Fixes Bug 2 (OOS lead)</td><td>yes</td><td>yes</td><td>yes</td></tr>
           <tr><td>Effort (all-in)</td><td>~10 pts</td><td>~8 pts</td><td>~2–3 pts</td></tr>
-          <tr><td>Sprint estimate (1 eng)</td><td>1 sprint</td><td>1 sprint, often &lt;2 weeks</td><td>2–4 days</td></tr>
+          <tr><td>Sprint estimate (1 eng)</td><td>1 sprint</td><td>1 sprint</td><td>1–2 days</td></tr>
         </table>
-        <p class="tiny" style="opacity:0.6;margin-top:8px;">E2E (T4), analytics (T5), telemetry (T6) are option-invariant overhead. Dev-only: A 6 pts, B 4 pts, C 1 pt.</p>
       </section>
 
       <!-- 12: Take away -->
@@ -437,8 +411,7 @@ const parsedItems = items.filter((item) =&gt; {
             <div class="label"><strong>Lead-only correction.</strong><br/>Fastest. ~2–3 pts. Defers Bug 1.</div>
           </div>
         </div>
-        <p class="small" style="text-align:center;margin-top:24px;">If hide is non-negotiable → <strong>A or B</strong>.<br/>If speed wins and Bug 1 can wait → <strong>C</strong>.</p>
-        <p class="tiny" style="margin-top:20px;opacity:0.6;text-align:center;">
+        <p class="tiny" style="margin-top:40px;opacity:0.6;text-align:center;">
           Jira: <a href="https://bombas.atlassian.net/browse/GLAM-1144">GLAM-1144</a> &middot;
           <a href="https://www.notion.so/36c7d936a60781d294cbc9dbaf4215af">Inception doc</a> &middot;
           <a href="https://www.notion.so/2a97d936a60780ccbde6c5189176d35a">PRD</a>
